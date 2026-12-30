@@ -16,6 +16,23 @@ final class MenuBarIcon: NSObject {
     }
 
     @objc private func showApp() {
+        if NSApp.isHidden {
+            // Activating a hidden app shows its window but can leave it behind another app,
+            // so wait until it is no longer hidden.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(didUnhide), name: NSApplication.didUnhideNotification, object: nil)
+            NSApp.unhide(nil)
+        } else {
+            bringForward()
+        }
+    }
+
+    @objc private func didUnhide() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didUnhideNotification, object: nil)
+        bringForward()
+    }
+
+    private func bringForward() {
         NSApp.activate(ignoringOtherApps: true)
         // The event that the Dock sends. It restores a minimized window and reopens a closed one.
         let reopen = NSAppleEventDescriptor(
