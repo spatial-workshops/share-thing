@@ -23,6 +23,17 @@ jobs:
       - run: swift test
         env:
           SCREENSHOTS: ${{ runner.temp }}/screenshots
+      - name: Crash report (temporary)
+        if: failure()
+        run: |
+          sleep 5
+          for f in ~/Library/Logs/DiagnosticReports/*.ips; do
+            tail -n +2 "$f" | python3 -c '
+          import json,sys
+          r=json.load(sys.stdin); im=r["usedImages"]; print("CRASH", r.get("asi"))
+          t=r["threads"][r["faultingThread"]]; print("CRASH", t.get("queue"))
+          for x in t["frames"][:30]: print("CRASH", im[x["imageIndex"]].get("name"), x.get("symbol"), x.get("sourceFile"), x.get("sourceLine"))'
+          done
       - name: Print pictures (temporary)
         if: always()
         run: |
