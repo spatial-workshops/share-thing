@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct ShareThingApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var session = Session()
+    @StateObject private var session = Session()
 
     var body: some Scene {
         WindowGroup {
@@ -53,16 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// What the window shows, and the node behind it.
-@MainActor @Observable
-final class Session {
+@MainActor
+final class Session: ObservableObject {
     enum Sheet: Identifiable, Hashable {
         case add, settings
         case edit(Contact)
         var id: Self { self }
     }
 
-    var sheet: Sheet?
-    var selection: UUID?
+    @Published var sheet: Sheet?
+    @Published var selection: UUID?
     private(set) var node: ShareNode?
     private(set) var launchError: String?
 

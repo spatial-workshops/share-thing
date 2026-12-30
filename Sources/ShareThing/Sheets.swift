@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Adds a collaborator, or edits one.
 struct ContactSheet: View {
-    let node: ShareNode
-    let session: Session
+    @ObservedObject var node: ShareNode
+    @ObservedObject var session: Session
     let contact: Contact?
 
     @State private var name: String
@@ -60,7 +60,7 @@ struct ContactSheet: View {
 }
 
 struct SettingsSheet: View {
-    let node: ShareNode
+    @ObservedObject var node: ShareNode
     @State private var name: String
     @State private var port: String
     @Environment(\.dismiss) private var dismiss

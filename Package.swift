@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ShareThing",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v13)],
     targets: [
         // Identity, encryption, networking, storage, and file previews. No UI.
         .target(name: "ShareThingCore"),

@@ -18,7 +18,7 @@ esac
 
 binaries=()
 for architecture in "${architectures[@]}"; do
-  options=(-c release --product ShareThing --triple "$architecture-apple-macosx15.0")
+  options=(-c release --product ShareThing --triple "$architecture-apple-macosx13.0")
   swift build "${options[@]}"
   binaries+=("$(swift build "${options[@]}" --show-bin-path)/ShareThing")
 done

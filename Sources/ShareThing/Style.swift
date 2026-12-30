@@ -58,7 +58,7 @@ struct LabeledField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(.lexendBold(12))
-            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(.gray))
+            TextField("", text: $text, prompt: Text(prompt).foregroundColor(.gray))
                 .textFieldStyle(.plain)
                 .padding(8)
                 .border(.black, width: Style.line)

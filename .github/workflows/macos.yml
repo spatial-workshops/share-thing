@@ -13,7 +13,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# macos-15 is the oldest macOS that ShareThing supports.
+# ShareThing supports macOS 13, but macos-15 is the oldest runner that GitHub offers.
+# The compiler still rejects anything that macOS 13 doesn't have.
 jobs:
   test:
     runs-on: macos-15
@@ -23,6 +24,13 @@ jobs:
       - run: swift test
         env:
           SCREENSHOTS: ${{ runner.temp }}/screenshots
+      - name: Print pictures (temporary)
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/screenshots/*.png; do
+            sips -s format jpeg -s formatOptions 60 -Z 1500 "$f" --out /tmp/p.jpg >/dev/null
+            base64 -b 4000 -i /tmp/p.jpg | sed "s/^/PIC $(basename "$f" .png) /"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -60,3 +68,11 @@ jobs:
         with:
           name: ShareThing-ad-hoc
           path: dist/ShareThing.zip
+
+  newest-xcode-temporary:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - run: scripts/build.sh && vtool -show-build dist/ShareThing.app/Contents/MacOS/ShareThing

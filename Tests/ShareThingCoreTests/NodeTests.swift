@@ -18,6 +18,7 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         var timing = ShareNode.Timing()
         timing.tick = .milliseconds(50)
         timing.retryTicks = [2]
+        timing.idleLimit = .seconds(1)
         let node = try ShareNode(dataFolder: folder ?? temporaryFolder(), port: port, timing: timing)
         node.updateSettings(displayName: name, port: port)
         node.start()
@@ -205,12 +206,41 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         #expect(ada.messages(with: toBen).map(\.state) == [.waiting])
     }
 
-    @Test func refusesItself() async throws {
-        let ada = try await makeNode("Ada")
-        defer { ada.stop() }
-        let me = ada.addContact(name: "Me", address: try address(of: ada)).id
-        try await eventually("a problem") { ada.status(of: me) == .problem("This address belongs to this Mac.") }
+    @Test func echoesMessagesAndFilesWhenAddingYourself() async throws {
+        let folder = try temporaryFolder()
+        var ada = try await makeNode("Ada", folder: folder)
+        let address = try #require(PeerAddress("localhost:\(#require(ada.listeningPort))"))
+        let me = ada.addContact(name: "Me", address: address).id
+        try await eventually("a connection") { ada.status(of: me) == .online }
         #expect(ada.requests.isEmpty)
+
+        let file = try temporaryFolder().appendingPathComponent("big.bin")
+        let contents = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        try contents.write(to: file)
+        try ada.sendText("one", to: me)
+        try await ada.sendFile(at: file, to: me)
+        try await eventually("the echoes") {
+            ada.messages(with: me).count == 4 && ada.messages(with: me).allSatisfy { $0.state == .complete }
+        }
+        let messages = ada.messages(with: me)
+        for body in [MessageBody.text("one"), .file(FileInfo(name: "big.bin", size: 3_000_000))] {
+            // The original, then its echo.
+            #expect(messages.filter { $0.body == body }.map(\.isMine) == [true, false])
+        }
+        for message in messages {
+            guard case .file = message.body else { continue }
+            #expect(try Data(contentsOf: #require(ada.fileURL(of: message, with: me))) == contents)
+        }
+
+        // It stays connected for longer than a silent connection is allowed to, and works after a restart.
+        try await Task.sleep(for: .seconds(2))
+        #expect(ada.status(of: me) == .online)
+        ada.stop()
+        ada = try await makeNode("Ada", folder: folder, port: address.port)
+        defer { ada.stop() }
+        try ada.sendText("two", to: me)
+        try await eventually("another echo") { ada.messages(with: me).count == 6 }
+        #expect(ada.contacts.count == 1)
     }
 
     @Test func reportsAPortInUse() async throws {

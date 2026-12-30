@@ -1,11 +1,11 @@
+import Combine
 import Foundation
 import Network
-import Observation
 import SystemConfiguration
 
 /// The app's model. Listens for collaborators, stays connected to them, and keeps both sides' history the same.
-@MainActor @Observable
-public final class ShareNode {
+@MainActor
+public final class ShareNode: ObservableObject {
     public struct Timing: Sendable {
         public var tick: Duration = .seconds(1)
         public var pingEvery = 5
@@ -16,28 +16,28 @@ public final class ShareNode {
         public init() {}
     }
 
-    public private(set) var contacts: [Contact] = []
-    public private(set) var requests: [ConnectionRequest] = []
-    public private(set) var displayName: String
-    public private(set) var port: UInt16
+    @Published public private(set) var contacts: [Contact] = []
+    @Published public private(set) var requests: [ConnectionRequest] = []
+    @Published public private(set) var displayName: String
+    @Published public private(set) var port: UInt16
     /// The port actually in use. Nil while not listening.
-    public private(set) var listeningPort: UInt16?
-    public private(set) var listenerProblem: String?
+    @Published public private(set) var listeningPort: UInt16?
+    @Published public private(set) var listenerProblem: String?
     /// Something went wrong that the user should know about.
-    public var notice: String?
+    @Published public var notice: String?
 
-    private var conversations: [UUID: [ChatMessage]] = [:]
-    private var statuses: [UUID: ContactStatus] = [:]
-    private var progress: [UUID: Double] = [:]
+    @Published private var conversations: [UUID: [ChatMessage]] = [:]
+    @Published private var statuses: [UUID: ContactStatus] = [:]
+    @Published private var progress: [UUID: Double] = [:]
 
-    @ObservationIgnored private let store: Store
-    @ObservationIgnored private let identity: Identity
-    @ObservationIgnored private let timing: Timing
-    @ObservationIgnored private var blocked: Set<String>
-    @ObservationIgnored private var listener: NWListener?
-    @ObservationIgnored private var ticker: Task<Void, Never>?
-    @ObservationIgnored private var ticks = 0
-    @ObservationIgnored private var handshakes = 0
+    private let store: Store
+    private let identity: Identity
+    private let timing: Timing
+    private var blocked: Set<String>
+    private var listener: NWListener?
+    private var ticker: Task<Void, Never>?
+    private var ticks = 0
+    private var handshakes = 0
 
     private struct ActiveLink {
         let link: PeerLink
@@ -53,9 +53,12 @@ public final class ShareNode {
         var nextTick = 0
     }
     /// By peer ID.
-    @ObservationIgnored private var links: [String: ActiveLink] = [:]
+    private var links: [String: ActiveLink] = [:]
     /// By contact ID.
-    @ObservationIgnored private var dialing: [UUID: Dialing] = [:]
+    private var dialing: [UUID: Dialing] = [:]
+    /// The receiving end of our connection to ourselves, when the user added this Mac as a collaborator.
+    /// It answers like another computer would, so that everything sent comes back as a received copy.
+    private var echo: PeerLink?
 
     public var peerID: String { identity.peerID }
 
@@ -117,6 +120,7 @@ public final class ShareNode {
         listeningPort = nil
         dialing.values.forEach { $0.link?.close() }
         links.values.forEach { $0.link.close() }
+        echo?.close()
     }
 
     private func startListening() {
@@ -182,7 +186,7 @@ public final class ShareNode {
         }
 
         let ping = ticks % timing.pingEvery == 0
-        for link in links.values.map(\.link) {
+        for link in links.values.map(\.link) + [echo].compactMap({ $0 }) {
             Task {
                 if await link.idleTime > timing.idleLimit { return link.close() }
                 if ping { await link.post(.ping) }
@@ -239,7 +243,6 @@ public final class ShareNode {
     /// Checks that a computer we dialed is the collaborator we meant to reach.
     private func dialed(_ id: UUID, link: PeerLink, remote: RemotePeer) throws {
         guard let index = contacts.firstIndex(where: { $0.id == id }) else { throw CancellationError() }
-        guard remote.id != peerID else { throw ShareError("This address belongs to this Mac.") }
         if let expected = contacts[index].peerID {
             guard expected == remote.id else {
                 throw ShareError("A different computer answered at \(contacts[index].address). Nothing was sent to it.")
@@ -262,7 +265,9 @@ public final class ShareNode {
         Task {
             let remote = try? await link.open(timeout: timing.connectTimeout)
             handshakes -= 1
-            guard let remote, remote.id != peerID, ticker != nil else { return link.close() }
+            guard let remote, ticker != nil else { return link.close() }
+            // Only this Mac has the key behind its ID, so this is our own call.
+            if remote.id == peerID { return await serveEcho(link) }
 
             if !contacts.contains(where: { $0.peerID == remote.id }) {
                 if blocked.contains(remote.id) {
@@ -334,6 +339,15 @@ public final class ShareNode {
         }
     }
 
+    private func serveEcho(_ link: PeerLink) async {
+        echo?.close()
+        echo = link
+        post(.access(.granted), on: link)
+        await link.run(delegate: self)
+        outbox[ObjectIdentifier(link)] = nil
+        if echo === link { echo = nil }
+    }
+
     /// Forgets a connection and everything in progress on it.
     private func drop(_ peerID: String) {
         guard let active = links.removeValue(forKey: peerID) else { return }
@@ -351,7 +365,7 @@ public final class ShareNode {
             await link.post(frame)
         }
     }
-    @ObservationIgnored private var outbox: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var outbox: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     // MARK: Collaborators
 
@@ -559,8 +573,18 @@ public final class ShareNode {
 extension ShareNode: PeerLinkDelegate {
     /// The collaborator on the other end of a link. Nil if the link was replaced or they are not accepted.
     private func contact(on link: PeerLink) -> Contact? {
+        if link === echo { return contacts.first { $0.peerID == peerID } }
         guard let peerID = links.first(where: { $0.value.link === link })?.key else { return nil }
         return contacts.first { $0.peerID == peerID }
+    }
+
+    /// The ID under which something received on `link` is stored. The echo of our own message needs one of
+    /// its own, and always the same one, so that a repeated delivery is recognized.
+    private func storedID(_ id: UUID, on link: PeerLink) -> UUID {
+        guard link === echo else { return id }
+        var bytes = id.uuid
+        bytes.0 ^= 0xFF
+        return UUID(uuid: bytes)
     }
 
     func link(_ link: PeerLink, received frame: Frame) -> URL? {
@@ -603,25 +627,28 @@ extension ShareNode: PeerLinkDelegate {
     }
 
     private func receive(_ message: WireMessage, from contact: Contact, on link: PeerLink) -> URL? {
-        if let known = messages(with: contact.id).last(where: { $0.id == message.id }) {
+        let id = storedID(message.id, on: link)
+        if let known = messages(with: contact.id).last(where: { $0.id == id }) {
             guard !known.isMine else { return nil }
             if known.state == .complete {
                 post(.ack(message.id), on: link)
                 return nil
             }
             guard known.body == message.body, case .file(let info) = known.body else { return nil }
-            setState(.waiting, of: known.id, in: contact.id)
-            return store.fileURL(contact: contact.id, message: known.id, name: info.name)
+            setState(.waiting, of: id, in: contact.id)
+            return store.fileURL(contact: contact.id, message: id, name: info.name)
         }
 
         guard (0..<Int64(1) << 53).contains(message.order) else { return nil }
         var destination: URL?
         if case .file(let info) = message.body {
             guard info.size >= 0 else { return nil }
-            destination = store.fileURL(contact: contact.id, message: message.id, name: info.name)
+            destination = store.fileURL(contact: contact.id, message: id, name: info.name)
         }
+        // An echo comes after the original, which has the order it was sent with.
+        let order = link === echo ? (messages(with: contact.id).last?.order ?? 0) + 1 : message.order
         let received = ChatMessage(
-            id: message.id, order: message.order, sentAt: message.sentAt, isMine: false, body: message.body,
+            id: id, order: order, sentAt: message.sentAt, isMine: false, body: message.body,
             state: destination == nil ? .complete : .waiting)
         // Without an acknowledgment they will send it again, so nothing is lost if saving fails.
         guard record(received, in: contact.id) else { return nil }
@@ -634,16 +661,17 @@ extension ShareNode: PeerLinkDelegate {
     }
 
     func link(_ link: PeerLink, file id: UUID, progress value: Double) {
-        if contact(on: link) != nil { progress[id] = value }
+        if contact(on: link) != nil { progress[storedID(id, on: link)] = value }
     }
 
     func link(_ link: PeerLink, finishedFile id: UUID) {
-        guard let contact = contact(on: link), setState(.complete, of: id, in: contact.id) else { return }
+        guard let contact = contact(on: link),
+              setState(.complete, of: storedID(id, on: link), in: contact.id) else { return }
         post(.ack(id), on: link)
     }
 
     func link(_ link: PeerLink, failedFile id: UUID, reason: String) {
         guard let contact = contact(on: link) else { return }
-        setState(.failed(reason), of: id, in: contact.id)
+        setState(.failed(reason), of: storedID(id, on: link), in: contact.id)
     }
 }

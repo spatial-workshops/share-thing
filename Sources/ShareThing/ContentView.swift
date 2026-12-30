@@ -17,8 +17,8 @@ struct Draft {
 }
 
 struct ContentView: View {
-    let node: ShareNode
-    @Bindable var session: Session
+    @ObservedObject var node: ShareNode
+    @ObservedObject var session: Session
 
     @State private var drafts: [UUID: Draft] = [:]
     @State private var isDropTarget = false
@@ -164,8 +164,8 @@ struct ContentView: View {
 
 /// Keeps a collaborator selected, marks what is on screen as read, and counts the rest on the Dock icon.
 private struct ReadTracker: ViewModifier {
-    let node: ShareNode
-    let session: Session
+    @ObservedObject var node: ShareNode
+    @ObservedObject var session: Session
     @Environment(\.controlActiveState) private var windowState
 
     private var selected: Contact? { node.contacts.first { $0.id == session.selection } }
@@ -173,20 +173,29 @@ private struct ReadTracker: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: node.contacts.map(\.id), initial: true) {
-                if selected == nil { session.selection = node.contacts.first?.id }
+            .onAppear {
+                select(from: node.contacts.map(\.id))
+                markRead(windowState)
+                showBadge(waitingCount)
             }
-            .onChange(of: selected?.hasUnread, initial: true) { markRead() }
-            .onChange(of: session.selection) { markRead() }
-            .onChange(of: windowState) { markRead() }
-            .onChange(of: waitingCount, initial: true) { _, count in
-                NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
-            }
+            .onChange(of: node.contacts.map(\.id)) { select(from: $0) }
+            .onChange(of: selected?.hasUnread) { _ in markRead(windowState) }
+            .onChange(of: session.selection) { _ in markRead(windowState) }
+            .onChange(of: windowState) { markRead($0) }
+            .onChange(of: waitingCount) { showBadge($0) }
     }
 
-    private func markRead() {
+    private func select(from contacts: [UUID]) {
+        if !contacts.contains(where: { $0 == session.selection }) { session.selection = contacts.first }
+    }
+
+    private func markRead(_ windowState: ControlActiveState) {
         guard windowState != .inactive, let selected, selected.hasUnread else { return }
         node.markRead(selected.id)
+    }
+
+    private func showBadge(_ count: Int) {
+        NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 }
 

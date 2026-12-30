@@ -161,6 +161,18 @@ import Testing
         #expect(content.frame.height > transcript.frame.height)
         #expect(content.isFlipped)
         #expect(transcript.documentVisibleRect.maxY >= content.frame.height - 20)
+
+        // Scrolling up stays there when a message arrives. Sending one returns to the end.
+        transcript.contentView.scroll(to: .zero)
+        try await Task.sleep(for: .milliseconds(300))
+        try ben.sendText("Thanks!", to: toAda)
+        try await eventually("a reply") { ada.messages(with: toBen).count == 8 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(transcript.documentVisibleRect.minY < 20)
+        try ada.sendText("See you there.", to: toBen)
+        try await Task.sleep(for: .seconds(1))
+        #expect(transcript.documentVisibleRect.maxY >= content.frame.height - 20)
+
         window.setContentSize(NSSize(width: 760, height: 1700))
         try await Task.sleep(for: .seconds(1))
         try capture(window, as: "4-conversation-tall")

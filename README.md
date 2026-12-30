@@ -2,7 +2,7 @@
 
 A macOS app for sharing messages and files with people on the same local network. Computers connect to each other directly, with no server or account.
 
-Requires macOS 15 Sequoia or later.
+Requires macOS 13 Ventura or later.
 
 ## Build
 
@@ -25,7 +25,7 @@ Run the tests with `swift test`. This needs the full Xcode.
 2. On one of them, click **+** at the top and enter a name and an address: a Bonjour hostname like `mycomputer.local`, or an IP address. A Mac's hostname is shown in ShareThing > Settings.
 3. On the other Mac, click **Accept**.
 
-macOS asks each person to allow ShareThing on the local network the first time it connects. If someone chose Don't Allow, they can change it in System Settings > Privacy & Security > Local Network. If the macOS firewall is on, it may also ask to allow incoming connections.
+From macOS 15 Sequoia, macOS asks each person to allow ShareThing on the local network the first time it connects. If someone chose Don't Allow, they can change it in System Settings > Privacy & Security > Local Network. If the macOS firewall is on, it may also ask to allow incoming connections.
 
 ShareThing uses TCP port 9999. To use another, change it in Settings and have others add it to your address, as in `mycomputer.local:8888`.
 
@@ -33,7 +33,9 @@ Return sends a message, and Shift-Return starts a new line. Share files with the
 
 ### Try it on one Mac
 
-Run a second copy with its own port and data, then add `127.0.0.1:9998` as a collaborator in the first:
+Add yourself as a collaborator with the address `localhost`. Everything you send goes through a real, encrypted connection and comes back as a received copy, so each message and file appears twice: once from you and once from the collaborator.
+
+To try both sides of a conversation, run a second copy with its own port and data, then add `localhost:9998` as a collaborator in the first:
 
 ```sh
 open -n dist/ShareThing.app --args --port 9998 --data-folder /tmp/sharething-2
@@ -87,4 +89,4 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Storage** is in `~/Library/Application Support/ShareThing`, unencrypted unless FileVault is on. Shared files are copied there. Removing a collaborator deletes their conversation and files from your Mac only.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
-The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15, builds the app, launches it, and saves screenshots of the window.
+The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, launches it, and saves screenshots of the window.

@@ -2,8 +2,8 @@ import ShareThingCore
 import SwiftUI
 
 struct CollaboratorBar: View {
-    let node: ShareNode
-    let session: Session
+    @ObservedObject var node: ShareNode
+    @ObservedObject var session: Session
     @State private var removing: Contact?
 
     var body: some View {
