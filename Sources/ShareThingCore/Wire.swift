@@ -15,6 +15,11 @@ struct Introduction: Codable {
     let name: String
     let hostName: String?
     let port: UInt16
+    /// Nil from versions that can't change messages after they were sent.
+    var features: [String]?
+
+    /// Understands `Frame.delete`, and messages that come again with a higher revision.
+    static let changes = "changes"
 }
 
 struct WireMessage: Codable, Sendable {
@@ -22,6 +27,9 @@ struct WireMessage: Codable, Sendable {
     let order: Int64
     let sentAt: Date
     let body: MessageBody
+    var part: MessagePart?
+    /// An edited message is sent again with a higher revision.
+    var revision: Int?
 }
 
 enum Access: String, Codable, Sendable {
@@ -38,6 +46,10 @@ enum Frame: Codable, Sendable {
     case want(UUID)
     case reject(UUID, reason: String)
     case fileEnd(UUID, sha256: Data)
+    /// Remove these messages of mine. Only for those who understand `Introduction.changes`.
+    case delete([UUID])
+    /// They are gone, or were never here.
+    case deleted([UUID])
     case ping
 }
 

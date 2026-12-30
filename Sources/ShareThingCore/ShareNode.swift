@@ -29,9 +29,19 @@ public final class ShareNode: ObservableObject {
     /// Called for each new message from a collaborator, once its file, if it has one, has arrived.
     public var onReceive: (ChatMessage, Contact) -> Void = { _, _ in }
 
+    /// Called when a collaborator deleted messages, with their IDs.
+    public var onDelete: (Set<UUID>) -> Void = { _ in }
+
     @Published private var conversations: [UUID: [ChatMessage]] = [:]
     @Published private var statuses: [UUID: ContactStatus] = [:]
     @Published private var progress: [UUID: Double] = [:]
+
+    /// Counts everything that changes which messages there are or what they say, but not their state.
+    private var versions: [UUID: Int] = [:]
+    /// By contact ID: messages deleted here that the collaborator may still have.
+    private var deletions: [UUID: Set<UUID>] = [:]
+    /// By `ChatMessage.messageID`. Files that were still being copied when their message was deleted don't join it.
+    private var deletedMessages: Set<UUID> = []
 
     private let store: Store
     private let identity: Identity
@@ -45,9 +55,15 @@ public final class ShareNode: ObservableObject {
     private struct ActiveLink {
         let link: PeerLink
         var access = Access.pending
-        /// Messages already sent on this connection, so they aren't sent twice.
-        var offered: Set<UUID> = []
+        let acceptsChanges: Bool
+        /// Messages already sent on this connection, so they aren't sent twice, and which revision was sent.
+        /// An edit waits until the revision before it is acknowledged, so an acknowledgment is always for this one.
+        var offered: [UUID: Int] = [:]
+        /// Deletions already sent on this connection.
+        var offeredDeletions: Set<UUID> = []
         var files: [UUID] = []
+        /// The file that `fileTask` is sending.
+        var sending: UUID?
         var fileTask: Task<Void, Never>?
     }
     private struct Dialing {
@@ -76,7 +92,14 @@ public final class ShareNode: ObservableObject {
         blocked = saved?.blocked ?? []
         contacts = saved?.contacts ?? []
         for contact in contacts {
-            conversations[contact.id] = try store.loadConversation(contact.id)
+            let messages = try store.loadConversation(contact.id)
+            let deleted = try store.loadDeletions(contact.id)
+            let kept = messages.filter { !deleted.contains($0.id) }
+            // The app stopped in the middle of deleting. Finish it.
+            if kept.count != messages.count { try store.rewriteConversation(contact.id, with: kept) }
+            for id in deleted { try? store.deleteFile(contact: contact.id, message: id) }
+            conversations[contact.id] = kept
+            deletions[contact.id] = deleted
         }
     }
 
@@ -93,7 +116,13 @@ public final class ShareNode: ObservableObject {
     // MARK: Reading
 
     public func messages(with contact: UUID) -> [ChatMessage] { conversations[contact] ?? [] }
+    /// Changes whenever a message is added, edited, or deleted.
+    public func version(of contact: UUID) -> Int { versions[contact] ?? 0 }
     public func status(of contact: UUID) -> ContactStatus { statuses[contact] ?? .offline }
+    /// Whether their version of the app can edit and delete messages. Nil while they are not connected.
+    public func acceptsChanges(_ contact: UUID) -> Bool? {
+        self.contact(contact)?.peerID.flatMap { links[$0]?.acceptsChanges }
+    }
     public func progress(of message: UUID) -> Double? { progress[message] }
 
     /// Where a message's file is stored. Nil if there is no file or it has not arrived yet.
@@ -325,7 +354,7 @@ public final class ShareNode: ObservableObject {
             drop(remote.id)
             existing.close()
         }
-        links[remote.id] = ActiveLink(link: link)
+        links[remote.id] = ActiveLink(link: link, acceptsChanges: remote.acceptsChanges)
         if let index = contacts.firstIndex(where: { $0.peerID == remote.id }) {
             if let seen = Self.lastSeen(remote) { contacts[index].lastSeen = seen }
             statuses[contacts[index].id] = .awaitingApproval
@@ -410,6 +439,8 @@ public final class ShareNode: ObservableObject {
         dialing[id] = nil
         contacts.remove(at: index)
         conversations[id] = nil
+        versions[id] = nil
+        deletions[id] = nil
         statuses[id] = nil
         store.deleteConversation(id)
         saveState()
@@ -484,44 +515,196 @@ public final class ShareNode: ObservableObject {
 
     public static let maximumTextBytes = 256 * 1024
 
-    public func sendText(_ text: String, to contact: UUID) throws {
+    /// - Parameter message: The same new ID for everything that is sent together. Nil for a message of its own.
+    public func sendText(_ text: String, to contact: UUID, in message: UUID? = nil) throws {
+        try checkLength(text)
+        send(.text(text), id: UUID(), to: contact, in: message)
+    }
+
+    public func sendFile(at source: URL, to contact: UUID, in message: UUID? = nil) async throws {
+        let file = try await importFile(at: source, contact: contact)
+        if let message, deletedMessages.contains(message) {
+            discardFiles([file.id], contact: contact)
+            return
+        }
+        send(.file(file.info), id: file.id, to: contact, in: message)
+    }
+
+    private func checkLength(_ text: String) throws {
         guard text.utf8.count <= Self.maximumTextBytes else {
             throw ShareError("This message is too long. Share it as a file instead.")
         }
-        send(.text(text), id: UUID(), to: contact)
     }
 
-    public func sendFile(at source: URL, to contact: UUID) async throws {
+    private func importFile(at source: URL, contact: UUID) async throws -> (id: UUID, info: FileInfo) {
         let id = UUID()
         let store = store
         let (_, info) = try await Task.detached {
             try store.importFile(at: source, contact: contact, message: id)
         }.value
-        send(.file(info), id: id, to: contact)
+        return (id, info)
     }
 
-    private func send(_ body: MessageBody, id: UUID, to contact: UUID) {
+    private func send(_ body: MessageBody, id: UUID, to contact: UUID, in message: UUID?) {
         guard self.contact(contact) != nil else { return }
-        let order = (messages(with: contact).last?.order ?? 0) + 1
-        let message = ChatMessage(id: id, order: order, sentAt: Date(), isMine: true, body: body, state: .waiting)
-        guard record(message, in: contact) else { return }
+        // What is sent together stays together, even if something arrives while a file is being copied.
+        let others = message.map { parts(of: $0, with: contact) } ?? []
+        let order = others.first?.order ?? (messages(with: contact).last?.order ?? 0) + 1
+        let part = message.map { MessagePart(message: $0, index: others.last.map { ($0.part?.index ?? 0) + 1 } ?? 0) }
+        guard record(
+            ChatMessage(id: id, order: order, sentAt: Date(), isMine: true, body: body, state: .waiting, part: part),
+            in: contact)
+        else { return }
         flush(contact)
     }
 
     public func retry(_ message: UUID, with contact: UUID) {
         setState(.waiting, of: message, in: contact)
-        if let peerID = self.contact(contact)?.peerID { links[peerID]?.offered.remove(message) }
+        if let peerID = self.contact(contact)?.peerID { links[peerID]?.offered[message] = nil }
         flush(contact)
     }
 
-    /// Sends every message that they don't have yet.
+    // MARK: Editing and deleting
+
+    /// Everything of mine that was sent together, in order. Empty if it was deleted.
+    /// - Parameter message: A `ChatMessage.messageID`.
+    public func parts(of message: UUID, with contact: UUID) -> [ChatMessage] {
+        messages(with: contact).filter { $0.isMine && $0.messageID == message }
+    }
+
+    /// Changes a message that I sent, here and, as soon as they are connected, on their Mac.
+    ///
+    /// Changes nothing if it throws.
+    /// - Parameters:
+    ///   - text: The new text. Can be empty if there are files.
+    ///   - removed: The IDs of files to delete from the message.
+    ///   - added: Files to add to it.
+    public func editMessage(
+        _ message: UUID, with contact: UUID, text: String, removing removed: Set<UUID> = [], adding added: [URL] = []
+    ) async throws {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        try checkLength(text)
+        var files: [(id: UUID, info: FileInfo)] = []
+        do {
+            for url in added { files.append(try await importFile(at: url, contact: contact)) }
+            try applyEdit(of: message, with: contact, text: text, removing: removed, adding: files)
+        } catch {
+            discardFiles(files.map(\.id), contact: contact)
+            throw error
+        }
+    }
+
+    private func applyEdit(
+        of message: UUID, with contact: UUID, text: String, removing removed: Set<UUID>,
+        adding files: [(id: UUID, info: FileInfo)]
+    ) throws {
+        let old = parts(of: message, with: contact)
+        guard let first = old.first, let last = old.last else { throw ShareError("This message was deleted.") }
+
+        func part(_ body: MessageBody, id: UUID, index: Int) -> ChatMessage {
+            ChatMessage(
+                id: id, order: first.order, sentAt: first.sentAt, isMine: true, body: body, state: .waiting,
+                part: MessagePart(message: message, index: index))
+        }
+        var new = old.filter { part in
+            if case .text = part.body { return !text.isEmpty }
+            return !removed.contains(part.id)
+        }
+        if !text.isEmpty {
+            if let index = new.firstIndex(where: { if case .text = $0.body { true } else { false } }) {
+                new[index].body = .text(text)
+            } else {
+                new.insert(part(.text(text), id: UUID(), index: (first.part?.index ?? 0) - 1), at: 0)
+            }
+        }
+        for (offset, file) in files.enumerated() {
+            new.append(part(.file(file.info), id: file.id, index: (last.part?.index ?? 0) + 1 + offset))
+        }
+        guard !new.isEmpty else { throw ShareError("A message can't be empty.") }
+        guard new != old else { return }
+
+        // The first part carries the mark that the message was edited.
+        if new[0].state == .complete { new[0].hasEarlierDelivery = true }
+        // If it is on its way, `offered` keeps the edit back until it has arrived.
+        let isOnItsWay = new[0].state == .waiting
+        new[0].state = .waiting
+        new[0].revision = (new[0].revision ?? 0) + 1
+
+        let gone = Set(old.map(\.id)).subtracting(new.map(\.id))
+        guard replace(gone, with: new, in: contact, tellingThem: true) else {
+            throw ShareError("The change couldn't be saved.")
+        }
+        if !isOnItsWay, let peerID = self.contact(contact)?.peerID { links[peerID]?.offered[new[0].id] = nil }
+        flush(contact)
+    }
+
+    /// Deletes a message that I sent and its files, here and, as soon as they are connected, on their Mac.
+    /// - Parameter message: A `ChatMessage.messageID`.
+    public func deleteMessage(_ message: UUID, with contact: UUID) {
+        let ids = Set(parts(of: message, with: contact).map(\.id))
+        guard !ids.isEmpty, replace(ids, with: [], in: contact, tellingThem: true) else { return }
+        deletedMessages.insert(message)
+        flush(contact)
+    }
+
+    private func discardFiles(_ ids: [UUID], contact: UUID) {
+        for id in ids { try? store.deleteFile(contact: contact, message: id) }
+    }
+
+    /// Deletes some messages and their files, and adds or changes others, all at once.
+    /// - Parameter tellingThem: Whether the collaborator has to delete them too.
+    private func replace(
+        _ removed: Set<UUID>, with changed: [ChatMessage], in contact: UUID, tellingThem: Bool
+    ) -> Bool {
+        guard self.contact(contact) != nil else { return false }
+        let known = deletions[contact] ?? []
+        // First, so that nothing is forgotten if the app stops halfway.
+        if tellingThem, !removed.isEmpty {
+            guard attempt({ try store.saveDeletions(known.union(removed), of: contact) }) else { return false }
+        }
+        let replaced = removed.union(changed.map(\.id))
+        let messages = (messages(with: contact).filter { !replaced.contains($0.id) } + changed)
+            .sorted(by: ChatMessage.precedes)
+        guard attempt({ try store.rewriteConversation(contact, with: messages) }) else {
+            if tellingThem, !removed.isEmpty { try? store.saveDeletions(known, of: contact) }
+            return false
+        }
+        conversations[contact] = messages
+        versions[contact, default: 0] += 1
+        if tellingThem { deletions[contact] = known.union(removed) }
+
+        if let peerID = self.contact(contact)?.peerID, let active = links[peerID] {
+            links[peerID]?.files.removeAll(where: removed.contains)
+            if let sending = active.sending, removed.contains(sending) {
+                links[peerID]?.sending = nil
+                active.fileTask?.cancel()
+            }
+        }
+        for id in removed {
+            progress[id] = nil
+            attempt { try store.deleteFile(contact: contact, message: id) }
+        }
+        return true
+    }
+
+    /// Sends every message, edit, and deletion that they don't have yet.
     private func flush(_ id: UUID) {
         guard let peerID = contact(id)?.peerID, let active = links[peerID], active.access == .granted else { return }
+        if active.acceptsChanges {
+            let deleted = (deletions[id] ?? []).subtracting(active.offeredDeletions)
+            if !deleted.isEmpty {
+                links[peerID]?.offeredDeletions.formUnion(deleted)
+                post(.delete(Array(deleted)), on: active.link)
+            }
+        }
         for message in messages(with: id)
-        where message.isMine && message.state == .waiting && !active.offered.contains(message.id) {
-            links[peerID]?.offered.insert(message.id)
+        where message.isMine && message.state == .waiting && active.offered[message.id] == nil {
+            // An older version of the app would confirm an edit without making it. Wait until it is updated.
+            if message.hasEarlierDelivery == true, !active.acceptsChanges { continue }
+            links[peerID]?.offered[message.id] = message.revision ?? 0
             post(.message(WireMessage(
-                id: message.id, order: message.order, sentAt: message.sentAt, body: message.body)), on: active.link)
+                id: message.id, order: message.order, sentAt: message.sentAt, body: message.body,
+                part: message.part, revision: message.revision)), on: active.link)
         }
     }
 
@@ -535,10 +718,12 @@ public final class ShareNode: ObservableObject {
 
         let link = active.link
         progress[id] = 0
+        links[peerID]?.sending = id
         links[peerID]?.fileTask = Task {
             do {
                 try await link.sendFile(id, at: url) { [weak self] value in
-                    if self?.links[peerID]?.link === link { self?.progress[id] = value }
+                    guard let active = self?.links[peerID], active.link === link, active.sending == id else { return }
+                    self?.progress[id] = value
                 }
             } catch is CocoaError {
                 setState(.failed("The file could not be read."), of: id, in: contact)
@@ -547,6 +732,7 @@ public final class ShareNode: ObservableObject {
             }
             guard links[peerID]?.link === link else { return }
             links[peerID]?.fileTask = nil
+            links[peerID]?.sending = nil
             sendNextFile(to: contact, peerID: peerID)
         }
     }
@@ -561,6 +747,7 @@ public final class ShareNode: ObservableObject {
         let index = messages.lastIndex { ChatMessage.precedes($0, message) }.map { $0 + 1 } ?? 0
         messages.insert(message, at: index)
         conversations[contact] = messages
+        versions[contact, default: 0] += 1
         return true
     }
 
@@ -614,7 +801,27 @@ extension ShareNode: PeerLinkDelegate {
         case .message(let message):
             return receive(message, from: contact, on: link)
         case .ack(let id):
-            if mine(id, in: contact.id) != nil { setState(.complete, of: id, in: contact.id) }
+            guard var message = mine(id, in: contact.id), let revision = links[peerID]?.offered[id] else { break }
+            if revision >= message.revision ?? 0 {
+                setState(.complete, of: id, in: contact.id)
+            } else {
+                // It was edited on its way. Now they can get the edit.
+                message.hasEarlierDelivery = true
+                guard replace([], with: [message], in: contact.id, tellingThem: false) else { break }
+                progress[id] = nil
+                links[peerID]?.offered[id] = nil
+                flush(contact.id)
+            }
+        case .delete(let ids):
+            // Only their own messages. Files go even without a message, in case the app stopped halfway earlier.
+            let mine = Set(messages(with: contact.id).filter(\.isMine).map(\.id))
+            let stored = Set(ids.map { storedID($0, on: link) }).subtracting(mine)
+            guard replace(stored, with: [], in: contact.id, tellingThem: false) else { break }
+            post(.deleted(ids), on: link)
+            onDelete(stored)
+        case .deleted(let ids):
+            let left = (deletions[contact.id] ?? []).subtracting(ids)
+            if attempt({ try store.saveDeletions(left, of: contact.id) }) { deletions[contact.id] = left }
         case .reject(let id, let reason):
             if mine(id, in: contact.id) != nil {
                 setState(.failed(String(reason.prefix(200))), of: id, in: contact.id)
@@ -636,8 +843,19 @@ extension ShareNode: PeerLinkDelegate {
 
     private func receive(_ message: WireMessage, from contact: Contact, on link: PeerLink) -> URL? {
         let id = storedID(message.id, on: link)
-        if let known = messages(with: contact.id).last(where: { $0.id == id }) {
+        if var known = messages(with: contact.id).last(where: { $0.id == id }) {
             guard !known.isMine else { return nil }
+            if let revision = message.revision, revision > known.revision ?? 0 {
+                // Text can change. A file can only be deleted, but it can carry the mark that its message was edited.
+                switch (known.body, message.body) {
+                case (.text, .text): break
+                case (.file, .file) where known.body == message.body: break
+                default: return nil
+                }
+                known.body = message.body
+                known.revision = revision
+                guard replace([], with: [known], in: contact.id, tellingThem: false) else { return nil }
+            }
             if known.state == .complete {
                 post(.ack(message.id), on: link)
                 return nil
@@ -653,11 +871,17 @@ extension ShareNode: PeerLinkDelegate {
             guard info.size >= 0 else { return nil }
             destination = store.fileURL(contact: contact.id, message: id, name: info.name)
         }
-        // An echo comes after the original, which has the order it was sent with.
-        let order = link === echo ? (messages(with: contact.id).last?.order ?? 0) + 1 : message.order
+        let part = message.part.map { MessagePart(message: storedID($0.message, on: link), index: $0.index) }
+        var order = message.order
+        if link === echo {
+            // An echo comes after the original, which has the order it was sent with, and stays with its other parts.
+            let messages = messages(with: contact.id)
+            let other = messages.last { !$0.isMine && $0.messageID == part?.message }
+            order = other?.order ?? (messages.last?.order ?? 0) + 1
+        }
         let received = ChatMessage(
             id: id, order: order, sentAt: message.sentAt, isMine: false, body: message.body,
-            state: destination == nil ? .complete : .waiting)
+            state: destination == nil ? .complete : .waiting, part: part, revision: message.revision)
         // Without an acknowledgment they will send it again, so nothing is lost if saving fails.
         guard record(received, in: contact.id) else { return nil }
         if let index = contacts.firstIndex(where: { $0.id == contact.id }), !contacts[index].hasUnread {

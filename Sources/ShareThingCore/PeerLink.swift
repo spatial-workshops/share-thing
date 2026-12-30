@@ -10,6 +10,8 @@ struct RemotePeer: Sendable {
     let port: UInt16
     /// The IP address the connection really came from or went to.
     let ipAddress: String?
+    /// Whether it can edit and delete messages that it already has.
+    let acceptsChanges: Bool
 }
 
 @MainActor protocol PeerLinkDelegate: AnyObject, Sendable {
@@ -94,7 +96,8 @@ actor PeerLink {
             role: role, ephemeral: ephemeral, theirEphemeral: hello.ephemeral, mine: mine, theirs: theirs)
         let introduction = Introduction(
             signature: try channel.signature(by: profile.identity),
-            name: String(profile.name.prefix(100)), hostName: profile.hostName, port: profile.port)
+            name: String(profile.name.prefix(100)), hostName: profile.hostName, port: profile.port,
+            features: [Introduction.changes])
         transmit(try channel.seal(try JSONEncoder().encode(introduction)))
         let reply = try channel.open(try await receivePacket(limit: Self.maximumHandshakePacket))
         let theirIntroduction = try JSONDecoder().decode(Introduction.self, from: reply)
@@ -114,7 +117,8 @@ actor PeerLink {
         }
         return RemotePeer(
             id: Identity.peerID(for: hello.identity), name: theirIntroduction.name,
-            hostName: theirIntroduction.hostName, port: theirIntroduction.port, ipAddress: ipAddress)
+            hostName: theirIntroduction.hostName, port: theirIntroduction.port, ipAddress: ipAddress,
+            acceptsChanges: theirIntroduction.features?.contains(Introduction.changes) == true)
     }
 
     /// Without the interface suffix (`%en0`) that Network adds to some addresses. IPv4 doesn't need it.
@@ -247,6 +251,11 @@ actor PeerLink {
             } catch {
                 await fail(id, error, delegate: delegate)
             }
+
+        case .frame(.delete(let ids)):
+            // What still arrives of these files is ignored.
+            for id in ids { incoming.removeValue(forKey: id)?.discard() }
+            _ = await delegate.link(self, received: .delete(ids))
 
         case .frame(let frame):
             guard let destination = await delegate.link(self, received: frame) else { return }

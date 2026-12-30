@@ -12,6 +12,7 @@ struct SavedState: Codable {
 ///     identity.key                         this Mac's private key
 ///     state.json                           settings and collaborators
 ///     conversations/<contact>.jsonl        one JSON message per line; a later line replaces an earlier one
+///     conversations/<contact>.deleted      messages that the collaborator still has to delete
 ///     files/<contact>/<message>/<name>     every shared file, sent or received
 struct Store: Sendable {
     let root: URL
@@ -72,9 +73,30 @@ struct Store: Sendable {
         }
         let sorted = messages.values.sorted(by: ChatMessage.precedes)
         if lines != sorted.count || data.last != UInt8(ascii: "\n") {
-            try sorted.reduce(into: Data()) { $0 += try encodeLine($1) }.write(to: url, options: .atomic)
+            try rewriteConversation(contact, with: sorted)
         }
         return sorted
+    }
+
+    /// Replaces a whole conversation, so that nothing is left of earlier versions of its messages.
+    func rewriteConversation(_ contact: UUID, with messages: [ChatMessage]) throws {
+        try messages.reduce(into: Data()) { $0 += try encodeLine($1) }
+            .write(to: conversationURL(contact), options: .atomic)
+    }
+
+    private func deletionsURL(_ contact: UUID) -> URL {
+        root.appendingPathComponent("conversations/\(contact.uuidString).deleted")
+    }
+
+    /// Messages that were deleted here, and that the collaborator has not confirmed deleting.
+    func loadDeletions(_ contact: UUID) throws -> Set<UUID> {
+        let url = deletionsURL(contact)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try JSONDecoder().decode(Set<UUID>.self, from: Data(contentsOf: url))
+    }
+
+    func saveDeletions(_ deletions: Set<UUID>, of contact: UUID) throws {
+        try JSONEncoder().encode(deletions).write(to: deletionsURL(contact), options: .atomic)
     }
 
     func append(_ message: ChatMessage, to contact: UUID) throws {
@@ -94,13 +116,25 @@ struct Store: Sendable {
 
     func deleteConversation(_ contact: UUID) {
         try? FileManager.default.removeItem(at: conversationURL(contact))
+        try? FileManager.default.removeItem(at: deletionsURL(contact))
         try? FileManager.default.removeItem(at: root.appendingPathComponent("files/\(contact.uuidString)"))
     }
 
     // MARK: Files
 
-    func fileURL(contact: UUID, message: UUID, name: String) -> URL {
+    private func fileFolder(contact: UUID, message: UUID) -> URL {
         root.appendingPathComponent("files/\(contact.uuidString)/\(message.uuidString)")
+    }
+
+    /// Does nothing if the message has no file.
+    func deleteFile(contact: UUID, message: UUID) throws {
+        let folder = fileFolder(contact: contact, message: message)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        try FileManager.default.removeItem(at: folder)
+    }
+
+    func fileURL(contact: UUID, message: UUID, name: String) -> URL {
+        fileFolder(contact: contact, message: message)
             .appendingPathComponent(Self.safeFileName(name), isDirectory: false)
     }
 

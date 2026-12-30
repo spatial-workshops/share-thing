@@ -108,6 +108,39 @@ func temporaryFolder() throws -> URL {
         #expect(try store.loadConversation(contact) == [first, second])
     }
 
+    @Test func forgetsDeletedTextAndRemembersDeletions() throws {
+        let store = try Store(root: temporaryFolder())
+        let contact = UUID()
+        let (kept, deleted) = (message(1, "kept"), message(2, "secret"))
+        try store.append(kept, to: contact)
+        try store.append(deleted, to: contact)
+        try store.saveDeletions([deleted.id], of: contact)
+        try store.rewriteConversation(contact, with: [kept])
+        let log = store.root.appendingPathComponent("conversations/\(contact.uuidString).jsonl")
+        #expect(try !String(contentsOf: log, encoding: .utf8).contains("secret"))
+        #expect(try store.loadConversation(contact) == [kept])
+        #expect(try store.loadDeletions(contact) == [deleted.id])
+        #expect(try store.loadDeletions(UUID()) == [])
+        store.deleteConversation(contact)
+        #expect(try store.loadDeletions(contact) == [])
+    }
+
+    /// What versions before editing saved and sent.
+    @Test func readsMessagesFromEarlierVersions() throws {
+        let id = "99999999-2222-3333-4444-555555555555"
+        let saved = #"{"id":"\#(id)","order":3,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"Hi"}},"state":{"waiting":{}}}"#
+        let message = try JSONDecoder().decode(ChatMessage.self, from: Data(saved.utf8))
+        #expect(message.body == .text("Hi") && !message.isEdited && message.messageID == message.id)
+        let sent = #"{"message":{"_0":{"id":"\#(id)","order":3,"sentAt":788000000,"body":{"text":{"_0":"Hi"}}}}}"#
+        guard case .message(let wire) = try JSONDecoder().decode(Frame.self, from: Data(sent.utf8)) else {
+            Issue.record("Not a message")
+            return
+        }
+        #expect(wire.body == .text("Hi") && wire.revision == nil && wire.part == nil)
+        let introduction = #"{"signature":"","name":"Ben","port":9999}"#
+        #expect(try JSONDecoder().decode(Introduction.self, from: Data(introduction.utf8)).features == nil)
+    }
+
     @Test func identityPersistsAndIsPrivate() throws {
         let store = try Store(root: temporaryFolder())
         let identity = try store.loadIdentity()

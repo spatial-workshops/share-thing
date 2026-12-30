@@ -1,8 +1,9 @@
 #!/bin/bash
 # Launches dist/ShareThing.app with itself as a collaborator and one unsent message,
 # and checks that the message arrives. Then checks the pointer over things that can be clicked, that
-# clicking the menu bar icon brings the window back, and that a message from someone else shows a
-# notification that opens the window. Saves pictures of the screen in the given folder.
+# a message can be edited and deleted, that clicking the menu bar icon brings the window back, and that
+# a message from someone else shows a notification that opens the window. Saves pictures of the screen
+# in the given folder.
 # The terminal needs permission to control the computer (Accessibility).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -113,6 +114,53 @@ check_pointer "notes.txt" hand
 check_pointer "Message Myself" text
 check_pointer "notes.txt" hand
 check_pointer "Send" arrow
+
+# Waits until the received copy of a message is in the conversation, or no longer is.
+expect_copy() {
+  local found
+  for _ in $(seq 20); do
+    found=
+    if grep '"isMine":false' "$conversation" | grep -q "$2"; then found=1; fi
+    if [ "$found" = "$1" ]; then return; fi
+    sleep 0.5
+  done
+  cat "$conversation" >&2
+  fail "The received copy is wrong: $2"
+}
+
+type_text() {
+  osascript -e "tell application \"System Events\" to $1"
+  sleep 1
+}
+
+"$ui" hover "$pid" "Hello from" >/dev/null
+screencapture -x "$pictures/edit-toolbar.png" || true
+"$ui" click "$pid" "Edit message"
+type_text 'keystroke " (cancelled)"'
+screencapture -x "$pictures/editing.png" || true
+type_text 'key code 53'
+if grep -q "(cancelled)" "$conversation"; then fail "Escape didn't cancel the edit."; fi
+echo "Escape cancels an edit."
+"$ui" hover "$pid" "Hello from" >/dev/null
+"$ui" click "$pid" "Edit message"
+type_text 'keystroke " (changed)"'
+type_text 'keystroke return'
+expect_copy 1 "Hello from the smoke test (changed)"
+screencapture -x "$pictures/edited.png" || true
+echo "An edit reached the other side."
+
+copy=$data/files/$contact/66999997-2222-3333-4444-555555555555/notes.txt
+[ -e "$file" ] && [ -e "$copy" ] || fail "The files are missing before deleting."
+"$ui" hover "$pid" "notes.txt" >/dev/null
+screencapture -x "$pictures/delete-toolbar.png" || true
+"$ui" click "$pid" "Delete message"
+sleep 1
+screencapture -x "$pictures/delete-confirmation.png" || true
+"$ui" click "$pid" "Delete Message"
+expect_copy "" "notes.txt"
+if grep -q "notes.txt" "$conversation" || [ -e "$file" ] || [ -e "$copy" ]; then fail "Something is left of the deleted message."; fi
+screencapture -x "$pictures/deleted.png" || true
+echo "Deleting removed the message and its file from both sides."
 
 # Puts the window away with one command, then clicks the menu bar icon.
 check_icon() {

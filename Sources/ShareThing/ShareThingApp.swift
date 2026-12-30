@@ -72,6 +72,8 @@ final class Session: ObservableObject {
     @Published var isFilterBarShown = false {
         didSet { if !isFilterBarShown { filter = MessageFilter() } }
     }
+    /// The one message that is being edited. It stays open while another conversation is selected.
+    @Published var edit: MessageEdit?
     private(set) var node: ShareNode?
     private(set) var launchError: String?
     private(set) var notifier: Notifier?

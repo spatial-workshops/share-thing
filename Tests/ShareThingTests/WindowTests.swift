@@ -412,6 +412,91 @@ import UserNotifications
         try capture(window, as: "15-dark-conversation")
     }
 
+    @Test func editsAndDeletesInPlace() async throws {
+        try registerFonts()
+        let files = try await makeFiles()
+        let node = try ShareNode(dataFolder: temporaryFolder(), port: 0)
+        let contact = node.addContact(name: "Ben", address: PeerAddress(host: "127.0.0.1", port: 1))
+        let message = UUID()
+        try node.sendText("Before", to: contact.id)
+        try node.sendText("The palette and the script\nare below.", to: contact.id, in: message)
+        try await node.sendFile(at: files.image, to: contact.id, in: message)
+        try await node.sendFile(at: files.code, to: contact.id, in: message)
+        try node.sendText("After", to: contact.id)
+        let session = Session(node: node)
+        let window = show(ContentView(node: node, session: session))
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(2))
+        let list = try list(in: window)
+        let parts = node.parts(of: message, with: contact.id).map(\.id)
+        let composer = try #require(window.firstResponder as? MessageTextView)
+
+        // The first row becomes the editor, and the others make room. Typing goes to the editor.
+        let edit = try #require(MessageEdit(message: message, with: contact, in: node))
+        #expect(edit.draft.attachments.count == 2)
+        session.edit = edit
+        try await Task.sleep(for: .seconds(1))
+        try capture(window, as: "17-editing")
+        expectFilled(list, "while editing", isFull: false)
+        #expect(parts.dropFirst().allSatisfy { list.rowFrames[$0].map { $0.height == 0 } ?? true })
+        let field = try #require(window.firstResponder as? MessageTextView)
+        #expect(field !== composer && field.string == "The palette and the script\nare below.")
+
+        // Escape changes nothing, and typing goes to the message field again.
+        field.insertText(" More", replacementRange: field.selectedRange())
+        #expect(edit.draft.text.hasSuffix("below. More"))
+        let before = node.messages(with: contact.id)
+        field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.edit == nil && node.messages(with: contact.id) == before)
+        #expect(window.firstResponder === composer)
+
+        // Return applies the changes.
+        let second = try #require(MessageEdit(message: message, with: contact, in: node))
+        session.edit = second
+        try await Task.sleep(for: .milliseconds(500))
+        second.draft.attachments.removeFirst()
+        second.draft.text = "Only the script is below."
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, as: "18-editing-without-the-picture")
+        try #require(window.firstResponder as? MessageTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await eventually("the edit") { session.edit == nil }
+        try await Task.sleep(for: .seconds(1))
+        #expect(node.parts(of: message, with: contact.id).map(\.id) == [parts[0], parts[2]])
+        #expect(Set(list.rowFrames.keys) == Set(node.messages(with: contact.id).map(\.id)))
+        expectFilled(list, "after editing", isFull: false)
+        try capture(window, as: "19-edited")
+
+        node.deleteMessage(message, with: contact.id)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(Set(list.rowFrames.keys) == Set(node.messages(with: contact.id).map(\.id)))
+        #expect(list.rowFrames.count == 2)
+        expectFilled(list, "after deleting", isFull: false)
+    }
+
+    /// The list only knows the newest rows. Deleting the oldest of those, or a visible one, leaves no gaps.
+    @Test func deletesFromALongConversation() async throws {
+        try registerFonts()
+        let (node, contact) = try makeLongConversation(2_000)
+        let window = show(ContentView(node: node, session: Session(node: node)))
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(1))
+        let list = try list(in: window)
+        list.contentView.scroll(to: NSPoint(x: 0, y: 600))
+        for _ in 0..<10 {
+            let frames = list.rowFrames
+            let mine = node.messages(with: contact).filter { $0.isMine && frames[$0.id] != nil }
+            for message in [mine.first, mine.last].compactMap({ $0 }) {
+                node.deleteMessage(message.messageID, with: contact)
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(list.rowFrames[message.id] == nil)
+                expectFilled(list, "after deleting")
+            }
+        }
+        #expect(list.rowFrames.count < 200)
+        #expect(list.contentView.bounds.minY > 0)
+    }
+
     @Test func showsTheComposerAndSheets() async throws {
         try registerFonts()
         let files = try await makeFiles()

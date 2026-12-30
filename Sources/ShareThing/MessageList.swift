@@ -7,6 +7,8 @@ struct MessageSource {
     /// The filter that was used. When it changes, the list starts again at the newest message.
     let filter: MessageFilter
     let messages: [ChatMessage]
+    /// Changes when there are other messages, or when they say something else.
+    let version: Int
     /// Positions of the messages to list. Nil for all.
     let matches: [Int]?
     let model: (_ message: ChatMessage, _ previous: ChatMessage?, _ query: String) -> RowModel
@@ -33,7 +35,7 @@ struct MessageList: NSViewRepresentable {
     let source: MessageSource
     let position: TranscriptPosition
     /// Sending a message returns to the end.
-    let newestOwnMessage: UUID?
+    let lastSent: Date?
     let actions: RowActions
 
     func makeNSView(context: Context) -> MessageListView {
@@ -44,7 +46,7 @@ struct MessageList: NSViewRepresentable {
     }
 
     func updateNSView(_ view: MessageListView, context: Context) {
-        view.update(source, newestOwnMessage: newestOwnMessage)
+        view.update(source, lastSent: lastSent)
     }
 }
 
@@ -71,7 +73,7 @@ final class MessageListView: NSScrollView {
     private let actions: RowActions
     private let document = Document()
     private var source: MessageSource?
-    private var newestOwnMessage: UUID?
+    private var lastSent: Date?
     /// Every row that has been measured, newest first.
     private var slots: [Slot] = []
     private var rows: [UUID: RowView] = [:]
@@ -105,16 +107,18 @@ final class MessageListView: NSScrollView {
 
     // MARK: Changes
 
-    func update(_ new: MessageSource, newestOwnMessage: UUID?) {
+    func update(_ new: MessageSource, lastSent: Date?) {
         let old = source
-        let sent = newestOwnMessage != self.newestOwnMessage && newestOwnMessage != nil
-        self.newestOwnMessage = newestOwnMessage
+        // Not when the newest one was deleted, which leaves an earlier date.
+        let sent = lastSent.map { $0 > self.lastSent ?? .distantPast } ?? false
+        self.lastSent = lastSent
+        let listChanged = old?.version != new.version || old?.count != new.count
         let restarts = old?.filter != new.filter
         let anchor = restarts || sent ? nil : currentAnchor()
         source = new
         if restarts {
             slots = []
-        } else if old?.count != new.count {
+        } else if listChanged {
             replaceSlots(new)
         }
         if restarts || sent {
@@ -122,7 +126,7 @@ final class MessageListView: NSScrollView {
             scroll(toOffset: 0)
             isArranging = false
         }
-        arrange(keeping: anchor, refreshing: true, countChanged: old?.count != new.count)
+        arrange(keeping: anchor, refreshing: true, listChanged: listChanged)
     }
 
     func scrollToEnd() {
@@ -136,17 +140,20 @@ final class MessageListView: NSScrollView {
 
     fileprivate func rowsChanged() { arrange(keeping: currentAnchor()) }
 
-    /// Finds places for new messages among the measured ones.
+    /// Finds places for new messages among the measured ones, and closes the gaps that deleted ones leave.
     private func replaceSlots(_ source: MessageSource) {
         guard let oldest = slots.last?.id else { return }
         let heights = Dictionary(slots.map { ($0.id, $0.height) }, uniquingKeysWith: { first, _ in first })
         var new: [Slot] = []
+        var measuredCount = 0
         for index in stride(from: source.count - 1, through: 0, by: -1) {
             let id = source[index].id
             new.append(Slot(id: id, height: heights[id] ?? Self.estimatedHeight))
+            if heights[id] != nil { measuredCount = new.count }
             if id == oldest { break }
         }
-        slots = new
+        // If the oldest one is gone, this went on too far.
+        slots = Array(new.prefix(measuredCount))
     }
 
     /// Makes room for rows that changed by themselves, such as when a preview loaded.
@@ -187,7 +194,7 @@ final class MessageListView: NSScrollView {
         return low
     }
 
-    private func arrange(keeping anchor: Anchor?, refreshing: Bool = false, countChanged: Bool = false) {
+    private func arrange(keeping anchor: Anchor?, refreshing: Bool = false, listChanged: Bool = false) {
         let size = contentView.bounds.size
         guard !isArranging, let source, size.width > 0, size.height > 0 else { return }
         isArranging = true
@@ -195,7 +202,7 @@ final class MessageListView: NSScrollView {
 
         let start = contentView.bounds.minY
         var offset = start
-        var heightsChanged = countChanged
+        var heightsChanged = listChanged
         if size.width != rowWidth {
             rowWidth = size.width
             heightsChanged = true
@@ -224,8 +231,10 @@ final class MessageListView: NSScrollView {
         let frame = NSRect(x: 0, y: 0, width: size.width, height: height)
         if document.frame != frame { document.frame = frame }
         placeRows(from: offset - 1.5 * size.height, to: offset + 2.5 * size.height)
-        if offset != start {
-            scroll(toOffset: min(offset, max(0, height - size.height)))
+        // Deleting can leave less than there was to scroll.
+        let highest = max(0, height - size.height)
+        if offset != start || listChanged && offset > highest {
+            scroll(toOffset: min(offset, highest))
         }
         wasAtEnd = contentView.bounds.minY <= Self.endDistance
         reportPosition()
