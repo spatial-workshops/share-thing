@@ -47,7 +47,7 @@ app() {
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1"
 }
 in_front='return frontmost and visible and (count of (windows whose value of attribute "AXMinimized" is false)) is 1'
-in_back='return not frontmost'
+in_back='return (not frontmost) and (frontmost of application process "Finder" of application "System Events")'
 
 # Waits for a condition to be true.
 expect() {
@@ -57,6 +57,7 @@ expect() {
   done
   echo "frontmost, visible, windows, minimized:" >&2
   app 'return {frontmost, visible, count of windows, value of attribute "AXMinimized" of windows}' >&2 || true
+  osascript -e 'tell application "System Events" to return "in front: " & name of first process whose frontmost is true' >&2 || true
   fail "$1"
 }
 
