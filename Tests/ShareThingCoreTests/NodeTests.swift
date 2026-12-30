@@ -100,7 +100,7 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         #expect(ada.messages(with: toBen).filter(\.isMine).count == 30)
     }
 
-    @Test func workWhenBothAddEachOther() async throws {
+    @Test func worksWhenBothAddEachOther() async throws {
         let (ada, ben) = (try await makeNode("Ada"), try await makeNode("Ben"))
         defer { ada.stop(); ben.stop() }
         let toBen = ada.addContact(name: "Ben", address: try address(of: ben)).id

@@ -304,7 +304,10 @@ public final class ShareNode {
             // so they agree. If the same side dialed twice, its first connection is dead.
             let preferred: Role = peerID < remote.id ? .dialer : .listener
             if existing.role != link.role, existing.role == preferred {
-                return link.close()
+                link.close()
+                // They connected before we knew them as this collaborator, so they still wait for an answer.
+                if let contact = contacts.first(where: { $0.peerID == remote.id }) { welcome(contact) }
+                return
             }
             drop(remote.id)
             existing.close()
@@ -398,11 +401,16 @@ public final class ShareNode {
             id: UUID(), name: request.name, address: request.address, peerID: peerID, lastSeen: request.lastSeen)
         contacts.append(contact)
         saveState()
-        if let active = links[peerID] {
-            statuses[contact.id] = active.access == .granted ? .online : .awaitingApproval
-            post(.access(.granted), on: active.link)
-        }
+        welcome(contact)
         return contact
+    }
+
+    /// Lets someone who is already connected exchange messages with us.
+    private func welcome(_ contact: Contact) {
+        guard let peerID = contact.peerID, let active = links[peerID] else { return }
+        statuses[contact.id] = active.access == .granted ? .online : .awaitingApproval
+        post(.access(.granted), on: active.link)
+        flush(contact.id)
     }
 
     public func declineRequest(_ peerID: String) {
