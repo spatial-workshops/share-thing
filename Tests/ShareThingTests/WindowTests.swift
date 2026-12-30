@@ -42,6 +42,10 @@ import Testing
         try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
     }
 
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+    }
+
     private func registerFonts() throws {
         let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../App/Fonts")
         for name in ["Lexend-Regular", "Lexend-SemiBold"] {
@@ -151,6 +155,12 @@ import Testing
         try await eventually("selection") { session.selection == toBen }
         try await Task.sleep(for: .seconds(2))
         try capture(window, as: "3-conversation")
+        // The newest message is visible, even though previews loaded after it was added.
+        let transcript = try #require(scrollViews(in: window.contentView!).max { $0.frame.height < $1.frame.height })
+        let content = try #require(transcript.documentView)
+        #expect(content.frame.height > transcript.frame.height)
+        #expect(content.isFlipped)
+        #expect(transcript.documentVisibleRect.maxY >= content.frame.height - 20)
         window.setContentSize(NSSize(width: 760, height: 1700))
         try await Task.sleep(for: .seconds(1))
         try capture(window, as: "4-conversation-tall")
