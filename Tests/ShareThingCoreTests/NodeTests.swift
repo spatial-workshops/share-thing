@@ -18,7 +18,7 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         var timing = ShareNode.Timing()
         timing.tick = .milliseconds(50)
         timing.retryTicks = [2]
-        timing.idleLimit = .seconds(1)
+        timing.idleLimit = .seconds(2)
         let node = try ShareNode(dataFolder: folder ?? temporaryFolder(), port: port, timing: timing)
         node.updateSettings(displayName: name, port: port)
         node.start()
@@ -209,7 +209,8 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
     @Test func echoesMessagesAndFilesWhenAddingYourself() async throws {
         let folder = try temporaryFolder()
         var ada = try await makeNode("Ada", folder: folder)
-        let address = try #require(PeerAddress("localhost:\(#require(ada.listeningPort))"))
+        let port = try #require(ada.listeningPort)
+        let address = try #require(PeerAddress("localhost:\(port)"))
         let me = ada.addContact(name: "Me", address: address).id
         try await eventually("a connection") { ada.status(of: me) == .online }
         #expect(ada.requests.isEmpty)
@@ -229,14 +230,15 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         }
         for message in messages {
             guard case .file = message.body else { continue }
-            #expect(try Data(contentsOf: #require(ada.fileURL(of: message, with: me))) == contents)
+            let url = try #require(ada.fileURL(of: message, with: me))
+            #expect(try Data(contentsOf: url) == contents)
         }
 
         // It stays connected for longer than a silent connection is allowed to, and works after a restart.
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(3))
         #expect(ada.status(of: me) == .online)
         ada.stop()
-        ada = try await makeNode("Ada", folder: folder, port: address.port)
+        ada = try await makeNode("Ada", folder: folder, port: port)
         defer { ada.stop() }
         try ada.sendText("two", to: me)
         try await eventually("another echo") { ada.messages(with: me).count == 6 }
