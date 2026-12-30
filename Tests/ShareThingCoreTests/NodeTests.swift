@@ -238,10 +238,10 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
     }
 
     private func fileURL(_ name: String, _ node: ShareNode, _ contact: UUID) throws -> URL {
-        let message = node.messages(with: contact).first {
+        let message = try #require(node.messages(with: contact).first {
             if case .file(let info) = $0.body { info.name == name } else { false }
-        }
-        return try #require(node.fileURL(of: try #require(message), with: contact))
+        })
+        return try #require(node.fileURL(of: message, with: contact))
     }
 
     @Test func editsAMessageOnBothSides() async throws {
