@@ -16,6 +16,7 @@ struct TranscriptView: View {
     let contact: Contact
     /// Nil to show everything.
     let results: SearchResults?
+    @Binding var isFilterBarShown: Bool
 
     @StateObject private var position = TranscriptPosition()
     @State private var quickLook: URL?
@@ -33,12 +34,18 @@ struct TranscriptView: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if position.isFarFromEnd {
-                        Button { position.scrollToEnd() } label: { Label("Latest", systemImage: "arrow.down") }
-                            .buttonStyle(BlackButtonStyle(filled: true))
-                            .help("Go to the newest message")
-                            .padding(16)
+                    HStack(spacing: 8) {
+                        if position.isFarFromEnd {
+                            Button { position.scrollToEnd() } label: { Label("Latest", systemImage: "arrow.down") }
+                                .buttonStyle(BlackButtonStyle(filled: true))
+                                .help("Go to the newest message")
+                        }
+                        SquareButton(
+                            symbol: "line.3.horizontal.decrease",
+                            label: isFilterBarShown ? "Hide the filter bar" : "Filter messages", isOn: isFilterBarShown
+                        ) { isFilterBarShown.toggle() }
                     }
+                    .padding(12)
                 }
             if let explanation = node.status(of: contact.id).explanation(for: contact.name) {
                 Text(explanation)

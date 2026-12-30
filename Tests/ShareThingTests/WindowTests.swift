@@ -188,6 +188,16 @@ import Testing
         expectFilled(list, "after sending")
         #expect(try place(of: node.messages(with: contact).last!.id, in: list) == 16)
 
+        // The filter bar is hidden until the button is clicked. Then typing goes to it.
+        #expect(window.firstResponder is MessageTextView)
+        let fullHeight = list.contentView.bounds.height
+        session.isFilterBarShown = true
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(list.contentView.bounds.height < fullHeight - 60)
+        #expect(!(window.firstResponder is MessageTextView))
+        #expect(try place(of: node.messages(with: contact).last!.id, in: list) == 16)
+        expectFilled(list, "above the filter bar")
+
         // A filter finds messages that were never loaded.
         func matches(_ filter: MessageFilter) async throws -> [Int] {
             let time = clock.now
@@ -236,6 +246,17 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(try place(of: newest, in: list) == 16)
         expectFilled(list, "after clearing")
+
+        // Hiding the bar clears the filter, and typing goes to the message field again.
+        session.filter = early
+        try await eventually("results") { list.rowFrames[newest] == nil }
+        session.isFilterBarShown = false
+        try await eventually("everything") { list.rowFrames[newest] != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.filter.isEmpty)
+        #expect(list.contentView.bounds.height == fullHeight)
+        #expect(window.firstResponder is MessageTextView)
+        expectFilled(list, "after hiding the filter bar")
     }
 
     private func registerFonts() throws {

@@ -69,6 +69,10 @@ final class Session: ObservableObject {
     }
     /// Which messages of the selected conversation to show.
     @Published var filter = MessageFilter()
+    /// Hiding the filter bar also clears the filter, so that no messages are missing without a visible reason.
+    @Published var isFilterBarShown = false {
+        didSet { if !isFilterBarShown { filter = MessageFilter() } }
+    }
     private(set) var node: ShareNode?
     private(set) var launchError: String?
 

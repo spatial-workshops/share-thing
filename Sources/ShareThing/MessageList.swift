@@ -360,7 +360,9 @@ final class MessageListView: NSScrollView {
 
         var body: some View {
             MessageRow(model: model, actions: actions)
-                .padding(.horizontal, MessageListView.padding)
+                .padding(.leading, MessageListView.padding)
+                // Text stays clear of the floating filter button.
+                .padding(.trailing, 52)
                 .frame(width: width, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .background {

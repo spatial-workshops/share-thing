@@ -180,12 +180,16 @@ private struct ConversationView: View {
         let filter = session.filter.applied
         let shown = filter.isEmpty ? nil : results
         VStack(spacing: 0) {
-            TranscriptView(node: node, contact: contact, results: shown)
+            TranscriptView(node: node, contact: contact, results: shown, isFilterBarShown: $session.isFilterBarShown)
             Line()
-            FilterBar(filter: $session.filter, matchCount: shown?.matches.count)
-            Line()
+            if session.isFilterBarShown {
+                FilterBar(filter: $session.filter, matchCount: shown?.matches.count) {
+                    session.isFilterBarShown = false
+                }
+                Line()
+            }
             ComposerView(
-                recipient: contact.name, draft: $draft, chooseFile: chooseFile, attach: attach,
+                recipient: contact.name, draft: $draft, wantsFocus: !session.isFilterBarShown, chooseFile: chooseFile, attach: attach,
                 send: {
                     // Show the message that is being sent.
                     if !draft.isEmpty { session.filter = MessageFilter() }

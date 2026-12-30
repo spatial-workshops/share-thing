@@ -60,13 +60,14 @@ struct BlackButtonStyle: ButtonStyle {
 struct SquareButton: View {
     let symbol: String
     let label: String
+    var isOn = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 14, weight: .bold)).frame(width: 4)
         }
-        .buttonStyle(BlackButtonStyle())
+        .buttonStyle(BlackButtonStyle(filled: isOn))
         .help(label)
         .accessibilityLabel(label)
     }

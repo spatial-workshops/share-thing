@@ -6,6 +6,9 @@ struct FilterBar: View {
     @Binding var filter: MessageFilter
     /// Nil while nothing is filtered.
     let matchCount: Int?
+    let hide: () -> Void
+
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -16,7 +19,9 @@ struct FilterBar: View {
                     .frame(height: 32)
                     .border(.black, width: Style.line)
                     .accessibilityLabel("Filter messages and file names")
-                    .onExitCommand(perform: clear)
+                    .focused($isFocused)
+                    // Escape clears the filter, and then hides the bar.
+                    .onExitCommand { if filter == MessageFilter() { hide() } else { clear() } }
                 if filter.isTextTooShort {
                     Text("Type \(MessageFilter.minimumTextLength) or more characters")
                         .font(.lexend(12))
@@ -44,6 +49,7 @@ struct FilterBar: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
+        .onAppear { isFocused = true }
     }
 
     private func clear() { filter = MessageFilter() }
