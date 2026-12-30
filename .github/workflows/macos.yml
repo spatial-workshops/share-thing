@@ -24,6 +24,11 @@ jobs:
       - run: swift test
         env:
           SCREENSHOTS: ${{ runner.temp }}/screenshots
+      - name: Print pictures (temporary)
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/screenshots"
+          for f in 12-saved-0 12-saved-1 10-filter-files 13-filter-too-short; do sips -s format jpeg -s formatOptions 60 -Z 1100 $f.png --out $f.jpg >/dev/null && echo "PIC $f $(base64 -i $f.jpg | tr -d '\n')"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
