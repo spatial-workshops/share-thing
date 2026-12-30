@@ -33,7 +33,6 @@ final class MenuBarIcon: NSObject {
     }
 
     private func bringForward() {
-        NSApp.activate(ignoringOtherApps: true)
         // The event that the Dock sends. It restores a minimized window and reopens a closed one.
         let reopen = NSAppleEventDescriptor(
             eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
@@ -44,6 +43,8 @@ final class MenuBarIcon: NSObject {
         } catch {
             NSLog("Couldn't reopen the window: \(error)")
         }
+        // Last, because macOS can ignore this while the app has no window on screen.
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// The speech bubble from the app icon. As a template, it follows the menu bar's color.
