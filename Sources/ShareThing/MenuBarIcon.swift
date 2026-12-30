@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class MenuBarIcon: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var activation: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -43,8 +44,16 @@ final class MenuBarIcon: NSObject {
         } catch {
             NSLog("Couldn't reopen the window: \(error)")
         }
-        // Last, because macOS can ignore this while the app has no window on screen.
-        NSApp.activate(ignoringOtherApps: true)
+        activation?.cancel()
+        activation = Task {
+            // macOS can ignore this until the window is on screen, and a minimized window takes
+            // a moment to get there. Stop as soon as it works, or after 2 seconds.
+            for _ in 0..<20 {
+                NSApp.activate(ignoringOtherApps: true)
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                if NSWorkspace.shared.frontmostApplication == .current { return }
+            }
+        }
     }
 
     /// The speech bubble from the app icon. As a template, it follows the menu bar's color.

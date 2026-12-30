@@ -57,7 +57,7 @@ expect() {
   done
   echo "frontmost, visible, windows, minimized:" >&2
   app 'return {frontmost, visible, count of windows, value of attribute "AXMinimized" of windows}' >&2 || true
-  osascript -e 'tell application "System Events" to return "in front: " & name of first process whose frontmost is true' >&2 || true
+  osascript -e 'tell application "System Events" to return name of (first process whose frontmost is true)' >&2 || true
   fail "$1"
 }
 
