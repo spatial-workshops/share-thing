@@ -228,6 +228,8 @@ private struct ReadTracker: ViewModifier {
             }
             .onChange(of: node.contacts.map(\.id)) { select(from: $0) }
             .onChange(of: selected?.hasUnread) { _ in markRead(windowState) }
+            // When messages arrive together, a later one can make the conversation unread again unseen by the line above.
+            .onChange(of: selected.map { node.messages(with: $0.id).count }) { _ in markRead(windowState) }
             .onChange(of: session.selection) { _ in markRead(windowState) }
             .onChange(of: windowState) { markRead($0) }
             .onChange(of: session.filter.isEmpty) { _ in markRead(windowState) }

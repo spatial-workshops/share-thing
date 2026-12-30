@@ -9,19 +9,19 @@ contact=11111111-2222-3333-4444-555555555555; conv=$data/conversations/$contact.
 echo "{\"displayName\":\"Me\",\"port\":9998,\"blocked\":[],\"contacts\":[{\"id\":\"$contact\",\"name\":\"Myself\",\"address\":{\"host\":\"localhost\",\"port\":9998},\"hasUnread\":false}]}" > "$data/state.json"
 file=33333333-2222-3333-4444-555555555555
 echo '{"id":"99999999-2222-3333-4444-555555555555","order":1,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"Hello plain"}},"state":{"waiting":{}}}
-{"id":"99999998-2222-3333-4444-555555555555","order":2,"sentAt":788000001,"isMine":true,"body":{"text":{"_0":"https://example.com/workshop"}},"state":{"waiting":{}}}' > "$conv"
+{"id":"99999998-2222-3333-4444-555555555555","order":2,"sentAt":788000001,"isMine":true,"body":{"text":{"_0":"https://example.com/workshop"}},"state":{"waiting":{}}}
+{"id":"99999997-2222-3333-4444-555555555555","order":3,"sentAt":788000002,"isMine":true,"body":{"file":{"_0":{"name":"notes.txt","size":11}}},"state":{"waiting":{}}}' > "$conv"
+mkdir -p "$data/files/$contact/99999997-2222-3333-4444-555555555555"; printf 'some notes\n' > "$data/files/$contact/99999997-2222-3333-4444-555555555555/notes.txt"
 run() { open "$@" -n dist/ShareThing.app --args --data-folder "$data"; sleep 5; pid=$(pgrep -f -- "--data-folder $data" | head -1); echo "pid $pid"; }
-nc() { pgrep -x NotificationCenter | head -1; }
+nc() { pgrep -f "NotificationCenter.app/Contents/MacOS" | head -1; }
 shot() { screencapture -x -C "$out/$1.png"; }
 sw_vers
-run; sleep 4; shot 1-prompt
-echo "--- NC"; "$ui" dump "$(nc)"
-echo "--- app"; "$ui" dump "$pid"
-for t in "Add a collaborator" "Send" "Filter messages" "Myself, " "Hello plain" "https://example.com/workshop"; do echo "HOVER [$t] $("$ui" hover "$pid" "$t" 2>&1)"; shot "hover-${t//[^a-zA-Z]/}"; done
+run; shot 1-prompt; "$ui" hover "$(nc)" ShareThing; shot 1-prompt-hover; "$ui" dump "$(nc)" | grep -v AXMenu; "$ui" click "$(nc)" Options; sleep 1; shot 1-options; "$ui" dump "$(nc)" | grep -v AXMenu; "$ui" click "$(nc)" Allow; sleep 1; shot 1-allowed
+echo "--- NC"; "$ui" dump "$(nc)" | grep -v AXMenu
+echo "nc $(nc)"
+for t in "Add a collaborator" "Send" "Filter messages" "Myself, " "Hello plain" "https://example.com/workshop" "Hello plain" "notes.txt" "Save As" "Message Myself"; do echo "HOVER [$t] $("$ui" hover "$pid" "$t" 2>&1)"; shot "hover-${t//[^a-zA-Z]/}"; done
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 3; shot 2-dark
-"$ui" hover "$(nc)" ShareThing; sleep 1; shot 3-nc; "$ui" dump "$(nc)"
-"$ui" click "$(nc)" Allow; sleep 2; shot 4-allowed; "$ui" dump "$(nc)"
-deliver() { pkill -f -- "--data-folder $data"; sleep 2; open -a Finder; echo "{\"id\":\"$2\",\"order\":$3,\"sentAt\":788000005,\"isMine\":true,\"body\":{\"text\":{\"_0\":\"$1\"}},\"state\":{\"waiting\":{}}}" >> "$conv"; run -g; "$ui" dump "$(nc)"; shot "deliver-$3"; }
+deliver() { pkill -f -- "--data-folder $data"; sleep 2; open -a Finder; echo "{\"id\":\"$2\",\"order\":$3,\"sentAt\":788000005,\"isMine\":true,\"body\":{\"text\":{\"_0\":\"$1\"}},\"state\":{\"waiting\":{}}}" >> "$conv"; run -g; "$ui" dump "$(nc)" | grep -v AXMenu; shot "deliver-$3"; }
 deliver "Arrived in the background" 88888888-2222-3333-4444-555555555555 20
 "$ui" click "$(nc)" "Arrived in"; sleep 3; shot 5-clicked
 osascript -e 'tell application "System Events" to return name of (first process whose frontmost is true)'

@@ -36,9 +36,13 @@ struct MessageRow: View {
             }
             switch message.body {
             case .text(let text):
-                Text(styled(text))
+                let links = Links.find(in: text)
+                Text(styled(text, links: links))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .overlay {
+                        if !links.isEmpty { LinkCursor(text: text, links: links.map { NSRange($0.range, in: text) }) }
+                    }
             case .file(let info):
                 FileCard(
                     info: info, url: model.fileURL, progress: model.progress, query: model.query,
@@ -67,9 +71,9 @@ struct MessageRow: View {
     }
 
     /// Highlights matches, and makes web and email addresses clickable.
-    private func styled(_ text: String) -> AttributedString {
+    private func styled(_ text: String, links: [(range: Range<String.Index>, url: URL)]) -> AttributedString {
         var result = AttributedString(text)
-        for (range, url) in Links.find(in: text) {
+        for (range, url) in links {
             guard let linked = Range(range, in: result) else { continue }
             result[linked].link = url
             result[linked].foregroundColor = Color.ink

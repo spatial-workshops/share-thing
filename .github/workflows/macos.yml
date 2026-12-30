@@ -41,10 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/build.sh --universal
+      - run: scripts/explore.sh "$RUNNER_TEMP/desktop"
       - name: Send a message to itself and click the menu bar icon in the real app
         run: scripts/smoke-test.sh "$RUNNER_TEMP/desktop"
-      - run: scripts/explore.sh "$RUNNER_TEMP/desktop"
-        if: always()
       - name: Print pictures (temporary)
         if: always()
         run: |

@@ -434,6 +434,23 @@ import UserNotifications
         }
     }
 
+    @Test func findsLinksUnderThePointer() throws {
+        try registerFonts()
+        let words = String(repeating: "word ", count: 30)
+        let text = "https://a.example \(words)https://b.example"
+        let view = LinkCursorView(frame: .zero)
+        view.text = text
+        view.links = Links.find(in: text).map { NSRange($0.range, in: text) }
+        let size = NSHostingController(rootView: Text(text).font(.lexend()))
+            .sizeThatFits(in: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+        view.setFrameSize(size)
+        let places = view.places()
+        #expect(places.count == 2)
+        let first = try #require(places.first), last = try #require(places.last)
+        #expect(first.minX == 0 && first.minY == 0 && first.width > 80 && first.width < 200)
+        #expect(abs(last.maxY - size.height) < 1 && last.height < 25 && last.maxX <= size.width + 1)
+    }
+
     @Test func describesAMessageInItsNotification() {
         let ben = Contact(id: UUID(), name: "Ben", address: PeerAddress(host: "ben.local", port: 9999))
         func content(_ body: MessageBody) -> UNNotificationContent {
