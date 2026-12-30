@@ -1,0 +1,171 @@
+import AppKit
+import ShareThingCore
+import SwiftUI
+
+struct ComposerView: View {
+    let recipient: String
+    @Binding var draft: Draft
+    let chooseFile: () -> Void
+    let attach: ([URL]) -> Void
+    let send: () -> Void
+
+    @State private var height = MessageField.minimumHeight
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !draft.attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        ForEach(draft.attachments) { attachment in
+                            FilePreviewView(
+                                name: attachment.url.lastPathComponent, url: attachment.url,
+                                maximumSize: CGSize(width: 160, height: 100))
+                                .overlay(alignment: .topTrailing) { removeButton(for: attachment) }
+                        }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                SquareButton(symbol: "plus", label: "Share a file", action: chooseFile)
+                MessageField(text: $draft.text, height: $height, submit: send, attach: attach)
+                    .frame(height: height)
+                    .overlay(alignment: .topLeading) {
+                        if draft.text.isEmpty {
+                            Text("Message \(recipient)")
+                                .lineLimit(1)
+                                .foregroundStyle(.black.opacity(0.5))
+                                .padding(.leading, MessageField.inset.width)
+                                .frame(height: MessageField.minimumHeight)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .border(.black, width: Style.line)
+                Button("Send", action: send)
+                    .buttonStyle(BlackButtonStyle(filled: true))
+                    .disabled(draft.isEmpty)
+            }
+        }
+        .padding(12)
+    }
+
+    private func removeButton(for attachment: Draft.Attachment) -> some View {
+        Button {
+            draft.attachments.removeAll { $0.id == attachment.id }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(.black)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Don't share \(attachment.url.lastPathComponent)")
+    }
+}
+
+/// A text field that grows with its text. Return sends; Shift-Return or Option-Return starts a new line.
+///
+/// SwiftUI's own field would swallow files dropped on it, and insert their paths as text.
+struct MessageField: NSViewRepresentable {
+    static let minimumHeight: CGFloat = 32
+    static let maximumHeight: CGFloat = 160
+    static let inset = CGSize(width: 10, height: 7)
+
+    @Binding var text: String
+    @Binding var height: CGFloat
+    let submit: () -> Void
+    let attach: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let view = MessageTextView(usingTextLayoutManager: false)
+        view.delegate = context.coordinator
+        view.font = NSFont(name: "Lexend-Regular", size: 14) ?? .systemFont(ofSize: 14)
+        view.textColor = .black
+        view.insertionPointColor = .black
+        view.drawsBackground = false
+        view.isRichText = false
+        view.allowsUndo = true
+        view.textContainerInset = Self.inset
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = true
+        view.autoresizingMask = .width
+        view.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        view.setAccessibilityLabel("Message")
+
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.field = self
+        guard let view = scroll.documentView as? MessageTextView else { return }
+        view.attach = attach
+        if view.string != text {
+            view.string = text
+            context.coordinator.measure(view)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var field: MessageField
+        init(_ field: MessageField) { self.field = field }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            field.text = view.string
+            measure(view)
+        }
+
+        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                view.insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                field.submit()
+            }
+            return true
+        }
+
+        func measure(_ view: NSTextView) {
+            guard let container = view.textContainer, let layout = view.layoutManager else { return }
+            layout.ensureLayout(for: container)
+            let needed = layout.usedRect(for: container).height + 2 * MessageField.inset.height
+            let height = min(max(needed.rounded(.up), MessageField.minimumHeight), MessageField.maximumHeight)
+            // Not during a view update.
+            if height != field.height { Task { field.height = height } }
+        }
+    }
+}
+
+final class MessageTextView: NSTextView {
+    var attach: ([URL]) -> Void = { _ in }
+
+    // Leave dropped files to the window.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    /// Pasting files copied in Finder shares them.
+    override func paste(_ sender: Any?) {
+        let files = NSPasteboard.general.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if files.isEmpty { pasteAsPlainText(sender) } else { attach(files) }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), NSPasteboard.general.availableType(from: [.fileURL]) != nil { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+}
