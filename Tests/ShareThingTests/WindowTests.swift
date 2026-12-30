@@ -439,7 +439,16 @@ import UserNotifications
             #expect(list.hoveredRow == part)
             try await Task.sleep(for: .milliseconds(200))
             #expect(list.rowFrames == frames)
+            if part == parts[1] { try capture(window, as: "20-toolbar-beside-a-file") }
         }
+        window.setContentSize(NSSize(width: 420, height: 900))
+        try await Task.sleep(for: .milliseconds(500))
+        let narrow = try #require(list.rowFrames[parts[1]])
+        list.hover(at: list.documentView!.convert(NSPoint(x: 200, y: narrow.midY), to: nil))
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, as: "21-toolbar-in-a-narrow-window")
+        window.setContentSize(NSSize(width: 760, height: 900))
+        try await Task.sleep(for: .milliseconds(500))
         list.hover(at: nil)
         #expect(list.hoveredRow == nil)
 

@@ -71,15 +71,30 @@ struct MessageRow: View {
         .overlay(alignment: .topTrailing) {
             // Rows without a heading have no time to put it next to.
             if showsToolbar, model.author == nil {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(time).font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
-                    toolbar
+                if case .file = message.body {
+                    ViewThatFits(in: .horizontal) {
+                        timeAndToolbar
+                            .padding(.leading, FileCard.width + 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // In a narrow window, over the corner of the file.
+                        timeAndToolbar
+                    }
+                } else {
+                    timeAndToolbar
                 }
-                .padding(.vertical, 4)
-                .padding(.leading, 8)
-                .background(.paper)
             }
         }
+    }
+
+    private var timeAndToolbar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(time).font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
+            toolbar
+        }
+        .fixedSize()
+        .padding(.vertical, 4)
+        .padding(.leading, 8)
+        .background(.paper)
     }
 
     private var toolbar: some View {
@@ -176,6 +191,8 @@ private struct MessageEditor: View {
 
 /// A shared file: its preview, name, and size. Clicking it opens Quick Look.
 private struct FileCard: View {
+    static let width: CGFloat = 280
+
     let info: FileInfo
     /// Nil until the file has arrived.
     let url: URL?
@@ -189,7 +206,7 @@ private struct FileCard: View {
                 if let url { quickLook(url) }
             } label: {
                 FilePreviewView(
-                    name: info.name, url: url, maximumSize: CGSize(width: 280, height: 200), isCached: true, query: query,
+                    name: info.name, url: url, maximumSize: CGSize(width: Self.width, height: 200), isCached: true, query: query,
                     isClickable: true)
             }
             .buttonStyle(.plain)
