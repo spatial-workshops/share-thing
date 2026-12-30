@@ -31,7 +31,7 @@ struct TranscriptView: View {
                     retry: { [node, contact] in node.retry($0, with: contact.id) }, quickLook: { quickLook = $0 }))
                 .overlay {
                     if let results, results.matches.isEmpty {
-                        Text("No messages match this filter.").foregroundStyle(.black.opacity(0.6))
+                        Text("No messages match this filter.").foregroundStyle(.ink.opacity(0.6))
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {

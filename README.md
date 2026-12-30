@@ -33,6 +33,10 @@ Return sends a message, and Shift-Return starts a new line. Share files with the
 
 To find something in a conversation, click the filter button above the message field. Type at least three characters to show only messages and file names that contain the text, and click kinds of content, such as **No attachments**, **Images** or **URLs**, to show only those. With several kinds selected, messages of any of them are shown. The **x** shows everything again, and so does hiding the filter bar. The filter looks at names, not inside files.
 
+When a message arrives while you're in another app, macOS shows a notification with the sender and the text or file name. Click it to open the conversation. macOS asks whether to allow notifications the first time you have a collaborator: point at the question and choose Options > Allow. You can change this later in System Settings > Notifications > ShareThing.
+
+ShareThing follows the light or dark appearance of your Mac.
+
 ShareThing keeps receiving when its window is closed. Click its icon in the menu bar or the Dock to bring the window back.
 
 ### Try it on one Mac
@@ -94,4 +98,4 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Long conversations:** only the rows near the visible part of a conversation have views. Older messages load as you scroll up, and rows that are far away are unloaded. The filter searches the whole conversation in the background.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
-The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send a message to itself, clicks its menu bar icon, and saves screenshots.
+The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send messages to itself, checks the pointer, clicks its menu bar icon and a notification, and saves screenshots.

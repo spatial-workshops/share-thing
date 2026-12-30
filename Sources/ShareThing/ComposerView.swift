@@ -37,13 +37,13 @@ struct ComposerView: View {
                         if draft.text.isEmpty {
                             Text("Message \(recipient)")
                                 .lineLimit(1)
-                                .foregroundStyle(.black.opacity(0.5))
+                                .foregroundStyle(.ink.opacity(0.5))
                                 .padding(.leading, MessageField.inset.width)
                                 .frame(height: MessageField.minimumHeight)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .border(.black, width: Style.line)
+                    .border(.ink, width: Style.line)
                 Button("Send", action: send)
                     .buttonStyle(BlackButtonStyle(filled: true))
                     .disabled(draft.isEmpty)
@@ -58,9 +58,10 @@ struct ComposerView: View {
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.paper)
                 .frame(width: 22, height: 22)
-                .background(.black)
+                .background(.ink)
+                .clickableOutline()
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Don't share \(attachment.url.lastPathComponent)")
@@ -87,8 +88,8 @@ struct MessageField: NSViewRepresentable {
         let view = MessageTextView(usingTextLayoutManager: false)
         view.delegate = context.coordinator
         view.font = NSFont(name: "Lexend-Regular", size: 14) ?? .systemFont(ofSize: 14)
-        view.textColor = .black
-        view.insertionPointColor = .black
+        view.textColor = Style.ink
+        view.insertionPointColor = Style.ink
         view.drawsBackground = false
         view.isRichText = false
         view.allowsUndo = true
