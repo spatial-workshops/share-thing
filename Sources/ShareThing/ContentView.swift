@@ -30,7 +30,7 @@ struct ContentView: View {
     var body: some View {
         content
             .frame(minWidth: 420, minHeight: 360)
-            .background(.white)
+            .background(.paper)
             .overlay { if isDropTarget, let selected { dropHint(for: selected) } }
             .dropDestination(for: URL.self) { urls, _ in
                 attach(urls)
@@ -82,8 +82,8 @@ struct ContentView: View {
         Text("Share with \(contact.name)")
             .font(.lexendBold(20))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.white.opacity(0.9))
-            .border(.black, width: 6)
+            .background(.paper.opacity(0.9))
+            .border(.ink, width: 6)
             .allowsHitTesting(false)
     }
 
@@ -96,9 +96,8 @@ struct ContentView: View {
             }
         }
         .font(.lexend())
-        .foregroundStyle(.black)
-        .background(.white)
-        .preferredColorScheme(.light)
+        .foregroundStyle(.ink)
+        .background(.paper)
     }
 
     private func conversation(with contact: Contact) -> some View {
@@ -243,6 +242,7 @@ private struct ReadTracker: ViewModifier {
         // A filter can hide new messages.
         guard windowState != .inactive, session.filter.isEmpty, let selected, selected.hasUnread else { return }
         node.markRead(selected.id)
+        session.notifier?.removeNotifications(from: selected.id)
     }
 
     private func showBadge(_ count: Int) {

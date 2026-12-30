@@ -5,7 +5,6 @@ import AppKit
 @MainActor
 final class MenuBarIcon: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private var activation: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -16,45 +15,7 @@ final class MenuBarIcon: NSObject {
         item.button?.action = #selector(showApp)
     }
 
-    @objc private func showApp() {
-        if NSApp.isHidden {
-            // Activating a hidden app shows its window but can leave it behind another app,
-            // so wait until it is no longer hidden.
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(didUnhide), name: NSApplication.didUnhideNotification, object: nil)
-            NSApp.unhide(nil)
-        } else {
-            bringForward()
-        }
-    }
-
-    @objc private func didUnhide() {
-        NotificationCenter.default.removeObserver(self, name: NSApplication.didUnhideNotification, object: nil)
-        bringForward()
-    }
-
-    private func bringForward() {
-        // The event that the Dock sends. It restores a minimized window and reopens a closed one.
-        let reopen = NSAppleEventDescriptor(
-            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
-            targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID),
-            transactionID: AETransactionID(kAnyTransactionID))
-        do {
-            try reopen.sendEvent(options: .noReply, timeout: TimeInterval(kAEDefaultTimeout))
-        } catch {
-            NSLog("Couldn't reopen the window: \(error)")
-        }
-        activation?.cancel()
-        activation = Task {
-            // macOS can ignore this until the window is on screen, and a minimized window takes
-            // a moment to get there. Stop as soon as it works, or after 2 seconds.
-            for _ in 0..<20 {
-                NSApp.activate(ignoringOtherApps: true)
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                if NSWorkspace.shared.frontmostApplication == .current { return }
-            }
-        }
-    }
+    @objc private func showApp() { AppWindow.shared.bringForward() }
 
     /// The speech bubble from the app icon. As a template, it follows the menu bar's color.
     private static func image() -> NSImage {

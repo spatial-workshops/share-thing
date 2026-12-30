@@ -373,9 +373,8 @@ final class MessageListView: NSScrollView {
                     }
                 }
                 .font(.lexend())
-                .foregroundStyle(.black)
-                .tint(.black)
-                .environment(\.colorScheme, .light)
+                .foregroundStyle(.ink)
+                .tint(.ink)
         }
     }
 

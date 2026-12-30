@@ -17,7 +17,7 @@ struct FilterBar: View {
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 10)
                     .frame(height: 32)
-                    .border(.black, width: Style.line)
+                    .border(.ink, width: Style.line)
                     .accessibilityLabel("Filter messages and file names")
                     .focused($isFocused)
                     // Escape clears the filter, and then hides the bar.
@@ -25,7 +25,7 @@ struct FilterBar: View {
                 if filter.isTextTooShort {
                     Text("Type \(MessageFilter.minimumTextLength) or more characters")
                         .font(.lexend(12))
-                        .foregroundStyle(.black.opacity(0.6))
+                        .foregroundStyle(.ink.opacity(0.6))
                         .fixedSize()
                 } else if let matchCount {
                     Text(matchCount == 1 ? "1 match" : "\(matchCount.formatted()) matches")
@@ -67,9 +67,9 @@ private struct KindButton: View {
                 .fixedSize()
                 .padding(.horizontal, 5)
                 .frame(height: 24)
-                .foregroundStyle(isOn ? .white : .black)
-                .background(isOn ? .black : .white)
-                .border(.black, width: Style.line)
+                .foregroundStyle(isOn ? .paper : .ink)
+                .background(isOn ? .ink : .paper)
+                .clickableOutline()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

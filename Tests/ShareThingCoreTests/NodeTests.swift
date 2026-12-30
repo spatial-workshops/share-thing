@@ -83,6 +83,28 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         try await eventually("both online") { ada.status(of: again) == .online && ben.status(of: toAda) == .online }
     }
 
+    @Test func reportsEachReceivedMessageOnce() async throws {
+        let (ada, ben, toBen, _) = try await connectedPair()
+        defer { ada.stop(); ben.stop() }
+        var received: [String] = []
+        ben.onReceive = { message, contact in
+            #expect(contact.name == "Ada" && !message.isMine && message.state == .complete)
+            switch message.body {
+            case .text(let text): received.append(text)
+            case .file(let info): received.append("file:\(info.name)")
+            }
+        }
+        ada.onReceive = { _, _ in Issue.record("Ada received nothing") }
+        let file = try temporaryFolder().appendingPathComponent("notes.txt")
+        try Data("some notes".utf8).write(to: file)
+        try ada.sendText("hello", to: toBen)
+        try await ada.sendFile(at: file, to: toBen)
+        try await eventually("delivery") {
+            ada.messages(with: toBen).count == 2 && ada.messages(with: toBen).allSatisfy { $0.state == .complete }
+        }
+        #expect(received == ["hello", "file:notes.txt"])
+    }
+
     @Test func bothSidesSeeTheSameConversation() async throws {
         let (ada, ben, toBen, toAda) = try await connectedPair()
         defer { ada.stop(); ben.stop() }

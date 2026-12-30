@@ -30,7 +30,7 @@ struct MessageRow: View {
             if let author = model.author {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(author).font(.lexendBold())
-                    Text(time).font(.lexend(11)).foregroundStyle(.black.opacity(0.6))
+                    Text(time).font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
                 }
                 .padding(.top, 12)
             }
@@ -48,12 +48,12 @@ struct MessageRow: View {
                 HStack(spacing: 8) {
                     Text(message.isMine ? "Not delivered. \(reason)" : "Not received. \(reason)")
                     if message.isMine {
-                        Button("Try again") { actions.retry(message.id) }.underline().buttonStyle(.plain)
+                        Button("Try again") { actions.retry(message.id) }.buttonStyle(TextButtonStyle())
                     }
                 }
                 .font(.lexend(11))
             } else if message.isMine, message.state == .waiting, model.progress == nil {
-                Text("Not delivered yet").font(.lexend(11)).foregroundStyle(.black.opacity(0.6))
+                Text("Not delivered yet").font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
             }
         }
         .padding(.vertical, 3)
@@ -68,13 +68,14 @@ struct MessageRow: View {
 
     /// Highlights matches, and makes web and email addresses clickable.
     private func styled(_ text: String) -> AttributedString {
-        var result = text.highlighting(model.query)
+        var result = AttributedString(text)
         for (range, url) in Links.find(in: text) {
             guard let linked = Range(range, in: result) else { continue }
             result[linked].link = url
-            result[linked].foregroundColor = .black
+            result[linked].foregroundColor = Color.ink
             result[linked].underlineStyle = .single
         }
+        result.highlight(model.query, in: text)
         return result
     }
 }
@@ -94,7 +95,8 @@ private struct FileCard: View {
                 if let url { quickLook(url) }
             } label: {
                 FilePreviewView(
-                    name: info.name, url: url, maximumSize: CGSize(width: 280, height: 200), isCached: true, query: query)
+                    name: info.name, url: url, maximumSize: CGSize(width: 280, height: 200), isCached: true, query: query,
+                    isClickable: true)
             }
             .buttonStyle(.plain)
             .disabled(url == nil)
@@ -107,11 +109,11 @@ private struct FileCard: View {
                 }
             }
             HStack(spacing: 8) {
-                Text(info.size.formatted(.byteCount(style: .file))).foregroundStyle(.black.opacity(0.6))
+                Text(info.size.formatted(.byteCount(style: .file))).foregroundStyle(.ink.opacity(0.6))
                 if let progress {
                     ProgressBar(value: progress).frame(width: 120)
                 } else if let url {
-                    Button("Save As…") { save(url) }.underline().buttonStyle(.plain)
+                    Button("Save As…") { save(url) }.buttonStyle(TextButtonStyle())
                 }
             }
             .font(.lexend(11))
@@ -152,10 +154,10 @@ private struct ProgressBar: View {
 
     var body: some View {
         GeometryReader { geometry in
-            Rectangle().fill(.black).frame(width: geometry.size.width * min(max(value, 0), 1))
+            Rectangle().fill(.ink).frame(width: geometry.size.width * min(max(value, 0), 1))
         }
         .frame(height: 8)
-        .border(.black, width: Style.line)
+        .border(.ink, width: Style.line)
         .accessibilityElement()
         .accessibilityLabel("Progress")
         .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))

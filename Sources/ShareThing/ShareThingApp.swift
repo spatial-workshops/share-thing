@@ -17,10 +17,9 @@ struct ShareThingApp: App {
                 }
             }
             .font(.lexend())
-            .foregroundStyle(.black)
-            .background(.white)
-            .tint(.black)
-            .preferredColorScheme(.light)
+            .foregroundStyle(.ink)
+            .background(.paper)
+            .tint(.ink)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 760, height: 640)
@@ -75,6 +74,7 @@ final class Session: ObservableObject {
     }
     private(set) var node: ShareNode?
     private(set) var launchError: String?
+    private(set) var notifier: Notifier?
 
     /// `--port` and `--data-folder` make it possible to run two copies on one Mac.
     init(arguments: [String] = CommandLine.arguments) {
@@ -85,12 +85,20 @@ final class Session: ObservableObject {
             ?? URL.applicationSupportDirectory.appendingPathComponent("ShareThing")
         do {
             let node = try ShareNode(dataFolder: folder, port: value(of: "--port").flatMap(UInt16.init))
-            node.start()
             self.node = node
+            notifier = Notifier(node: node) { [weak self] in self?.show($0) }
+            node.start()
             selection = node.contacts.first?.id
         } catch {
             launchError = "ShareThing couldn't open its data in \(folder.path).\n\n\(error.localizedDescription)"
         }
+    }
+
+    /// Shows the newest messages with a collaborator.
+    private func show(_ contact: UUID) {
+        guard node?.contacts.contains(where: { $0.id == contact }) == true else { return }
+        selection = contact
+        filter = MessageFilter()
     }
 
     init(node: ShareNode) {

@@ -13,15 +13,18 @@ struct FilePreviewView: View {
     let isCached: Bool
     /// Text to highlight in the name.
     let query: String
+    /// Whether clicking it does something.
+    let isClickable: Bool
 
     @State private var preview: FilePreview
 
-    init(name: String, url: URL?, maximumSize: CGSize, isCached: Bool = false, query: String = "") {
+    init(name: String, url: URL?, maximumSize: CGSize, isCached: Bool = false, query: String = "", isClickable: Bool = false) {
         self.name = name
         self.url = url
         self.maximumSize = maximumSize
         self.isCached = isCached
         self.query = query
+        self.isClickable = isClickable
         // Start with the right size when scrolling back to a message.
         _preview = State(initialValue: isCached ? url.flatMap { PreviewCache[$0] } ?? .none : .none)
     }
@@ -36,9 +39,9 @@ struct FilePreviewView: View {
                 picture(image).overlay {
                     Image(systemName: "play.fill")
                         .font(.system(size: 14))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.paper)
                         .frame(width: 36, height: 36)
-                        .background(.black, in: Circle())
+                        .background(.ink, in: Circle())
                 }
                 Line()
             case .text(let text):
@@ -67,8 +70,8 @@ struct FilePreviewView: View {
             .padding(8)
         }
         .frame(width: maximumSize.width, alignment: .leading)
-        .background(.white)
-        .border(.black, width: Style.line)
+        .background(.paper)
+        .clickableOutline(isActive: isClickable)
         .contentShape(Rectangle())
         .task(id: url) {
             guard let url else { return }

@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 import Testing
+import UserNotifications
 @testable import ShareThing
 @testable import ShareThingCore
 
@@ -21,15 +22,24 @@ import Testing
         throw ShareError("Timed out waiting for: \(what)")
     }
 
-    private func show(_ view: some View) -> NSWindow {
+    private func show(_ view: some View, dark: Bool = false) -> NSWindow {
         NSApplication.shared.setActivationPolicy(.accessory)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = NSHostingView(rootView: view
-            .font(.lexend()).foregroundStyle(.black).background(.white).preferredColorScheme(.light))
+            .font(.lexend()).foregroundStyle(.ink).background(.paper))
         window.orderFrontRegardless()
         return window
+    }
+
+    /// The color of the window near its top left corner, where nothing is drawn.
+    private func background(of window: NSWindow) throws -> NSColor {
+        let view = try #require(window.contentView)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return try #require(bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
     }
 
     private func capture(_ window: NSWindow, as name: String) throws {
@@ -213,6 +223,12 @@ import Testing
         #expect(list.rowFrames.keys.allSatisfy(Set(expected).contains))
         expectFilled(list, "while filtering")
         try capture(window, as: "8-filter-text")
+        #expect(try background(of: window).brightnessComponent > 0.95)
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try background(of: window).brightnessComponent < 0.05)
+        try capture(window, as: "14-dark-filter-text")
+        window.appearance = NSAppearance(named: .aqua)
 
         session.filter = MessageFilter(kinds: [.link])
         try await Task.sleep(for: .seconds(1))
@@ -391,6 +407,9 @@ import Testing
         window.setContentSize(NSSize(width: 760, height: 1700))
         try await Task.sleep(for: .seconds(1))
         try capture(window, as: "4-conversation-tall")
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .seconds(1))
+        try capture(window, as: "15-dark-conversation")
     }
 
     @Test func showsTheComposerAndSheets() async throws {
@@ -401,15 +420,30 @@ import Testing
         draft.attachments = [files.image, files.code].map { Draft.Attachment(url: $0) }
         let node = try ShareNode(dataFolder: temporaryFolder(), port: 0)
         let session = Session(node: node)
-        let window = show(VStack(alignment: .leading) {
-            ContactSheet(node: node, session: session, contact: nil)
-            Line()
-            SettingsSheet(node: node)
-            Line()
-            ComposerView(recipient: "Ben", draft: .constant(draft), chooseFile: {}, attach: { _ in }, send: {})
-        })
-        defer { window.close() }
-        try await Task.sleep(for: .seconds(1))
-        try capture(window, as: "5-composer-and-sheets")
+        for dark in [false, true] {
+            let window = show(VStack(alignment: .leading) {
+                ContactSheet(node: node, session: session, contact: nil)
+                Line()
+                SettingsSheet(node: node)
+                Line()
+                ComposerView(recipient: "Ben", draft: .constant(draft), chooseFile: {}, attach: { _ in }, send: {})
+            }, dark: dark)
+            defer { window.close() }
+            try await Task.sleep(for: .seconds(1))
+            try capture(window, as: dark ? "16-dark-composer-and-sheets" : "5-composer-and-sheets")
+        }
+    }
+
+    @Test func describesAMessageInItsNotification() {
+        let ben = Contact(id: UUID(), name: "Ben", address: PeerAddress(host: "ben.local", port: 9999))
+        func content(_ body: MessageBody) -> UNNotificationContent {
+            Notifier.content(
+                for: ChatMessage(id: UUID(), order: 1, sentAt: Date(), isMine: false, body: body, state: .complete), from: ben)
+        }
+        let text = content(.text("Lunch?"))
+        #expect(text.title == "Ben" && text.body == "Lunch?")
+        #expect(text.threadIdentifier == ben.id.uuidString)
+        #expect(content(.file(FileInfo(name: "brief.pdf", size: 1000))).body.hasPrefix("Shared a file: brief.pdf ("))
+        #expect(content(.text(String(repeating: "a", count: 9000))).body.count == 500)
     }
 }

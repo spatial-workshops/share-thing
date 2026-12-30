@@ -26,6 +26,9 @@ public final class ShareNode: ObservableObject {
     /// Something went wrong that the user should know about.
     @Published public var notice: String?
 
+    /// Called for each new message from a collaborator, once its file, if it has one, has arrived.
+    public var onReceive: (ChatMessage, Contact) -> Void = { _, _ in }
+
     @Published private var conversations: [UUID: [ChatMessage]] = [:]
     @Published private var statuses: [UUID: ContactStatus] = [:]
     @Published private var progress: [UUID: Double] = [:]
@@ -661,7 +664,10 @@ extension ShareNode: PeerLinkDelegate {
             contacts[index].hasUnread = true
             saveState()
         }
-        if destination == nil { post(.ack(message.id), on: link) }
+        if destination == nil {
+            post(.ack(message.id), on: link)
+            onReceive(received, contact)
+        }
         return destination
     }
 
@@ -669,10 +675,11 @@ extension ShareNode: PeerLinkDelegate {
         if contact(on: link) != nil { progress[storedID(id, on: link)] = value }
     }
 
-    func link(_ link: PeerLink, finishedFile id: UUID) {
-        guard let contact = contact(on: link),
-              setState(.complete, of: storedID(id, on: link), in: contact.id) else { return }
-        post(.ack(id), on: link)
+    func link(_ link: PeerLink, finishedFile wireID: UUID) {
+        let id = storedID(wireID, on: link)
+        guard let contact = contact(on: link), setState(.complete, of: id, in: contact.id) else { return }
+        post(.ack(wireID), on: link)
+        if let message = messages(with: contact.id).last(where: { $0.id == id }) { onReceive(message, contact) }
     }
 
     func link(_ link: PeerLink, failedFile id: UUID, reason: String) {
