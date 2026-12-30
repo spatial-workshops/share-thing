@@ -1,3 +1,4 @@
+import QuickLook
 import ShareThingCore
 import SwiftUI
 
