@@ -23,14 +23,6 @@ jobs:
       - run: swift test
         env:
           SCREENSHOTS: ${{ runner.temp }}/screenshots
-      - name: Print pictures (temporary)
-        if: always()
-        run: |
-          for f in "$RUNNER_TEMP"/{screenshots,desktop}/*.png; do
-            [ -f "$f" ] || continue
-            sips -s format jpeg -s formatOptions 60 -Z 1500 "$f" --out /tmp/p.jpg >/dev/null
-            base64 -b 4000 -i /tmp/p.jpg | sed "s/^/PIC $(basename "$f" .png) /"
-          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -58,14 +50,6 @@ jobs:
           done
           echo "The app isn't listening."
           exit 1
-      - name: Print pictures (temporary)
-        if: always()
-        run: |
-          for f in "$RUNNER_TEMP"/{screenshots,desktop}/*.png; do
-            [ -f "$f" ] || continue
-            sips -s format jpeg -s formatOptions 60 -Z 1500 "$f" --out /tmp/p.jpg >/dev/null
-            base64 -b 4000 -i /tmp/p.jpg | sed "s/^/PIC $(basename "$f" .png) /"
-          done
       - uses: actions/upload-artifact@v4
         with:
           name: desktop
