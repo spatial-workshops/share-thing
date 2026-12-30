@@ -81,6 +81,8 @@ final class MessageListView: NSScrollView {
     private var wasAtEnd = true
     private var isArranging = false
     private var isArrangingScheduled = false
+    /// The row under the pointer.
+    private(set) var hoveredRow: UUID?
 
     /// Where the rows are that have a view.
     var rowFrames: [UUID: NSRect] { rows.mapValues(\.frame) }
@@ -96,6 +98,8 @@ final class MessageListView: NSScrollView {
         documentView = document
         contentView.postsBoundsChangedNotifications = true
         contentView.postsFrameChangedNotifications = true
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
         let center = NotificationCenter.default
         center.addObserver(
             self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
@@ -104,6 +108,41 @@ final class MessageListView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }
+
+    // MARK: Pointer
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        followPointer()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        followPointer()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        followPointer()
+    }
+
+    private func followPointer() {
+        guard let window else { return }
+        hover(at: window.isKeyWindow ? window.mouseLocationOutsideOfEventStream : nil)
+    }
+
+    /// - Parameter point: In the window. Nil if the pointer is elsewhere.
+    func hover(at point: NSPoint?) {
+        var row: UUID?
+        if let point, contentView.bounds.contains(contentView.convert(point, from: nil)) {
+            let place = document.convert(point, from: nil)
+            row = rows.first { $0.value.frame.contains(place) }?.key
+        }
+        guard row != hoveredRow else { return }
+        if let hoveredRow { rows[hoveredRow]?.setHovering(false) }
+        hoveredRow = row
+        if let row { rows[row]?.setHovering(true) }
+    }
 
     // MARK: Changes
 
@@ -237,6 +276,7 @@ final class MessageListView: NSScrollView {
             scroll(toOffset: min(offset, highest))
         }
         wasAtEnd = contentView.bounds.minY <= Self.endDistance
+        followPointer()
         reportPosition()
     }
 
@@ -362,13 +402,14 @@ final class MessageListView: NSScrollView {
     }
 
     private struct RowContent: View {
-        let model: RowModel
+        var model: RowModel
         let actions: RowActions
-        let width: CGFloat
+        var width: CGFloat
+        var isHovering = false
         var heightChanged: (CGFloat) -> Void = { _ in }
 
         var body: some View {
-            MessageRow(model: model, actions: actions)
+            MessageRow(model: model, actions: actions, isHovering: isHovering)
                 .padding(.leading, MessageListView.padding)
                 // Text stays clear of the floating filter button.
                 .padding(.trailing, 52)
@@ -403,16 +444,16 @@ final class MessageListView: NSScrollView {
 
         func show(_ model: RowModel) {
             guard rootView.model != model else { return }
-            rootView = RowContent(
-                model: model, actions: rootView.actions, width: rootView.width, heightChanged: rootView.heightChanged)
+            rootView.model = model
             needsMeasuring = true
         }
 
         func setWidth(_ width: CGFloat) {
-            rootView = RowContent(
-                model: rootView.model, actions: rootView.actions, width: width, heightChanged: rootView.heightChanged)
+            rootView.width = width
             needsMeasuring = true
         }
+
+        func setHovering(_ isHovering: Bool) { rootView.isHovering = isHovering }
 
         func measureIfNeeded() {
             guard needsMeasuring else { return }

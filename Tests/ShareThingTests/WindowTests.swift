@@ -431,6 +431,18 @@ import UserNotifications
         let parts = node.parts(of: message, with: contact.id).map(\.id)
         let composer = try #require(window.firstResponder as? MessageTextView)
 
+        // Showing the buttons moves nothing, and only the row under the pointer has them.
+        let frames = list.rowFrames
+        for part in parts {
+            let frame = try #require(frames[part])
+            list.hover(at: list.documentView!.convert(NSPoint(x: 200, y: frame.midY), to: nil))
+            #expect(list.hoveredRow == part)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(list.rowFrames == frames)
+        }
+        list.hover(at: nil)
+        #expect(list.hoveredRow == nil)
+
         // The first row becomes the editor, and the others make room. Typing goes to the editor.
         let edit = try #require(MessageEdit(message: message, with: contact, in: node))
         #expect(edit.draft.attachments.count == 2)

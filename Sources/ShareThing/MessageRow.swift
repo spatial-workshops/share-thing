@@ -34,8 +34,9 @@ struct RowActions {
 struct MessageRow: View {
     let model: RowModel
     let actions: RowActions
-
-    @State private var isHovering = false
+    /// The list tells, because rows move under a pointer that stays where it is. SwiftUI's `onHover` also takes
+    /// the text cursor away from text that can be selected.
+    let isHovering: Bool
 
     private var message: ChatMessage { model.message }
     private var showsToolbar: Bool { isHovering && message.isMine && model.edit == nil }
@@ -79,7 +80,6 @@ struct MessageRow: View {
                 .background(.paper)
             }
         }
-        .background(RowHover(isHovering: $isHovering))
     }
 
     private var toolbar: some View {
