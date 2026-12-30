@@ -102,19 +102,14 @@ struct ContentView: View {
     }
 
     private func conversation(with contact: Contact) -> some View {
-        VStack(spacing: 0) {
-            TranscriptView(node: node, contact: contact)
-                // A new view for each collaborator, so that each starts at the newest message.
-                .id(contact.id)
-            Line()
-            ComposerView(
-                recipient: contact.name,
-                draft: Binding(get: { drafts[contact.id] ?? Draft() }, set: { drafts[contact.id] = $0 }),
-                chooseFile: { isChoosingFile = true },
-                attach: { attach($0) },
-                send: { send(to: contact.id) })
-                .id(contact.id)
-        }
+        ConversationView(
+            node: node, session: session, contact: contact,
+            draft: Binding(get: { drafts[contact.id] ?? Draft() }, set: { drafts[contact.id] = $0 }),
+            chooseFile: { isChoosingFile = true },
+            attach: { attach($0) },
+            send: { send(to: contact.id) })
+            // A new view for each collaborator, so that each starts at the newest message without a filter.
+            .id(contact.id)
     }
 
     private var welcome: some View {
@@ -162,6 +157,56 @@ struct ContentView: View {
     }
 }
 
+/// The messages, the filter bar, and the message field.
+private struct ConversationView: View {
+    @ObservedObject var node: ShareNode
+    @ObservedObject var session: Session
+    let contact: Contact
+    @Binding var draft: Draft
+    let chooseFile: () -> Void
+    let attach: ([URL]) -> Void
+    let send: () -> Void
+
+    @State private var results: SearchResults?
+
+    private struct Search: Hashable {
+        let filter: MessageFilter
+        /// Messages never change what they say, so only a new one needs another search.
+        let messageCount: Int
+    }
+
+    var body: some View {
+        // Until a search finishes, the previous results stay.
+        let filter = session.filter
+        let shown = filter.isEmpty ? nil : results
+        VStack(spacing: 0) {
+            TranscriptView(node: node, contact: contact, results: shown)
+            Line()
+            FilterBar(filter: $session.filter, matchCount: shown?.matches.count)
+            Line()
+            ComposerView(
+                recipient: contact.name, draft: $draft, chooseFile: chooseFile, attach: attach,
+                send: {
+                    // Show the message that is being sent.
+                    if !draft.isEmpty { session.filter = MessageFilter() }
+                    send()
+                })
+        }
+        .task(id: Search(filter: filter, messageCount: node.messages(with: contact.id).count)) { await search() }
+    }
+
+    private func search() async {
+        let filter = session.filter
+        guard !filter.isEmpty else {
+            results = nil
+            return
+        }
+        let messages = node.messages(with: contact.id)
+        guard let matches = try? await node.search(filter, in: contact.id), !Task.isCancelled else { return }
+        results = SearchResults(filter: filter, messages: messages, matches: matches)
+    }
+}
+
 /// Keeps a collaborator selected, marks what is on screen as read, and counts the rest on the Dock icon.
 private struct ReadTracker: ViewModifier {
     @ObservedObject var node: ShareNode
@@ -182,6 +227,7 @@ private struct ReadTracker: ViewModifier {
             .onChange(of: selected?.hasUnread) { _ in markRead(windowState) }
             .onChange(of: session.selection) { _ in markRead(windowState) }
             .onChange(of: windowState) { markRead($0) }
+            .onChange(of: session.filter.isEmpty) { _ in markRead(windowState) }
             .onChange(of: waitingCount) { showBadge($0) }
     }
 
@@ -190,7 +236,8 @@ private struct ReadTracker: ViewModifier {
     }
 
     private func markRead(_ windowState: ControlActiveState) {
-        guard windowState != .inactive, let selected, selected.hasUnread else { return }
+        // A filter can hide new messages.
+        guard windowState != .inactive, session.filter.isEmpty, let selected, selected.hasUnread else { return }
         node.markRead(selected.id)
     }
 

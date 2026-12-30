@@ -46,6 +46,156 @@ import Testing
         (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
     }
 
+    private func list(in window: NSWindow) throws -> MessageListView {
+        try #require(scrollViews(in: window.contentView!).compactMap { $0 as? MessageListView }.first)
+    }
+
+    /// How far a message's bottom edge is above the bottom of the visible part.
+    private func place(of message: UUID, in list: MessageListView) throws -> CGFloat {
+        try #require(list.rowFrames[message]).minY - list.contentView.bounds.minY
+    }
+
+    /// Checks that rows cover the visible part without gaps or overlaps, and that few have a view.
+    private func expectFilled(_ list: MessageListView, _ comment: Comment) {
+        let (visible, frames) = (list.contentView.bounds, list.rowFrames.values.sorted { $0.minY < $1.minY })
+        let height = visible.height
+        #expect((frames.first?.minY ?? .infinity) <= max(16, visible.minY), comment)
+        #expect((frames.last?.maxY ?? 0) >= visible.maxY - 16, comment)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.maxY == $1.minY }, comment)
+        #expect((frames.last?.maxY ?? 0) - (frames.first?.minY ?? 0) < 5 * height, comment)
+    }
+
+    /// A node with one collaborator and a long conversation that was saved earlier.
+    private func makeLongConversation(_ count: Int) throws -> (node: ShareNode, contact: UUID) {
+        let folder = try temporaryFolder()
+        let contact = try ShareNode(dataFolder: folder, port: 0)
+            .addContact(name: "Ben", address: PeerAddress(host: "127.0.0.1", port: 1)).id
+        let names = ["Sketch.png", "party.gif", "Report.pdf", "main.swift", "notes.md", "todo.txt", "song.mp3", "data.xyz"]
+        let encoder = JSONEncoder()
+        var log = Data()
+        let start = Date(timeIntervalSinceNow: -Double(count) * 60)
+        for index in 0..<count {
+            let body: MessageBody = switch index {
+            case _ where index % 25 == 7: .file(FileInfo(name: names[index / 25 % names.count], size: 1000))
+            case _ where index % 50 == 3: .text("Workshop plan \(index) is at https://example.com/\(index)")
+            case _ where index % 10 == 0: .text(String(repeating: "Message \(index) goes on for a while. ", count: 12))
+            default: .text("Message \(index)")
+            }
+            log += try encoder.encode(ChatMessage(
+                id: UUID(), order: Int64(index + 1), sentAt: start.addingTimeInterval(Double(index) * 60),
+                isMine: index / 3 % 2 == 0, body: body, state: .complete)) + Data("\n".utf8)
+        }
+        try log.write(to: folder.appendingPathComponent("conversations/\(contact.uuidString).jsonl"))
+        let clock = ContinuousClock()
+        var node: ShareNode?
+        let time = try clock.measure { node = try ShareNode(dataFolder: folder, port: 0) }
+        print("TIMING opening \(count) saved messages: \(time)")
+        return (try #require(node), contact)
+    }
+
+    @Test func scrollsAndFiltersALongConversation() async throws {
+        try registerFonts()
+        let (node, contact) = try makeLongConversation(20_000)
+        let messages = node.messages(with: contact)
+        let session = Session(node: node)
+        let clock = ContinuousClock()
+        var shown: NSWindow?
+        let opening = clock.measure {
+            shown = show(ContentView(node: node, session: session))
+            shown?.contentView?.layoutSubtreeIfNeeded()
+        }
+        print("TIMING showing the window: \(opening)")
+        let window = try #require(shown)
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(1))
+        let list = try list(in: window)
+        let height = list.contentView.bounds.height
+
+        // It starts at the end, with at most three window heights loaded.
+        #expect(try place(of: messages.last!.id, in: list) == 16)
+        #expect(list.documentView!.frame.height <= 3 * height)
+        expectFilled(list, "at the start")
+        try capture(window, as: "6-long")
+
+        // Scrolling up loads older messages without moving what is there.
+        var slowest = Duration.zero
+        for step in 0..<200 {
+            let before = list.rowFrames
+            let y = list.contentView.bounds.minY + 150
+            slowest = max(slowest, clock.measure { list.contentView.scroll(to: NSPoint(x: 0, y: y)) })
+            #expect(list.contentView.bounds.minY == y)
+            #expect(list.rowFrames.allSatisfy { before[$0.key].map { [now = $0.value] old in old == now } ?? true })
+            expectFilled(list, "after step \(step) up")
+            if step % 20 == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        print("TIMING slowest of 200 scroll steps: \(slowest), rows with a view: \(list.rowFrames.count)")
+        try await Task.sleep(for: .milliseconds(300))
+        expectFilled(list, "after settling")
+        try capture(window, as: "7-long-scrolled-up")
+
+        // Changing the width measures again and keeps the place.
+        let lowest = try #require(list.rowFrames.filter { $0.value.minY >= list.contentView.bounds.minY }
+            .min { $0.value.minY < $1.value.minY }?.key)
+        window.setContentSize(NSSize(width: 500, height: 900))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(abs(try place(of: lowest, in: list)) < 200)
+        expectFilled(list, "after a new width")
+        window.setContentSize(NSSize(width: 760, height: 900))
+        try await Task.sleep(for: .milliseconds(500))
+
+        // Halfway down, and then to the end.
+        list.contentView.scroll(to: NSPoint(x: 0, y: list.contentView.bounds.minY / 2))
+        expectFilled(list, "halfway down")
+        try node.sendText("A new message", to: contact)
+        try await eventually("the end") { list.contentView.bounds.minY == 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        expectFilled(list, "after sending")
+        #expect(try place(of: node.messages(with: contact).last!.id, in: list) == 16)
+
+        // A filter finds messages that were never loaded.
+        func matches(_ filter: MessageFilter) async throws -> [Int] {
+            let time = clock.now
+            let found = try await node.search(filter, in: contact)
+            print("TIMING filter \(filter.text) \(filter.kinds.map(\.rawValue)): \(clock.now - time)")
+            return found
+        }
+        let early = MessageFilter(text: "message 12")
+        let expected = try await matches(early).map { node.messages(with: contact)[$0].id }
+        session.filter = early
+        try await eventually("results") { list.rowFrames[expected.last!] != nil && list.contentView.bounds.minY == 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(list.rowFrames.keys.allSatisfy(Set(expected).contains))
+        expectFilled(list, "while filtering")
+        try capture(window, as: "8-filter-text")
+
+        session.filter = MessageFilter(kinds: [.link])
+        try await Task.sleep(for: .seconds(1))
+        try capture(window, as: "9-filter-links")
+        _ = try await matches(session.filter)
+
+        session.filter = MessageFilter(text: "R", kinds: [.pdf, .gif])
+        try await Task.sleep(for: .seconds(1))
+        let files = Set(try await matches(session.filter).map { node.messages(with: contact)[$0].id })
+        #expect(!files.isEmpty && list.rowFrames.keys.allSatisfy(files.contains))
+        try capture(window, as: "10-filter-files")
+
+        session.filter = MessageFilter(text: "nothing says this")
+        try await eventually("no rows") { list.rowFrames.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        window.setContentSize(NSSize(width: 420, height: 500))
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, as: "11-filter-nothing-narrow")
+        window.setContentSize(NSSize(width: 760, height: 900))
+
+        // Clearing shows everything again, from the newest message.
+        session.filter = MessageFilter()
+        let newest = node.messages(with: contact).last!.id
+        try await eventually("everything") { list.rowFrames[newest] != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try place(of: newest, in: list) == 16)
+        expectFilled(list, "after clearing")
+    }
+
     private func registerFonts() throws {
         let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../App/Fonts")
         for name in ["Lexend-Regular", "Lexend-SemiBold"] {
@@ -156,22 +306,24 @@ import Testing
         try await Task.sleep(for: .seconds(2))
         try capture(window, as: "3-conversation")
         // The newest message is visible, even though previews loaded after it was added.
-        let transcript = try #require(scrollViews(in: window.contentView!).max { $0.frame.height < $1.frame.height })
+        let transcript = try list(in: window)
         let content = try #require(transcript.documentView)
         #expect(content.frame.height > transcript.frame.height)
-        #expect(content.isFlipped)
-        #expect(transcript.documentVisibleRect.maxY >= content.frame.height - 20)
+        #expect(transcript.documentVisibleRect.minY == 0)
 
         // Scrolling up stays there when a message arrives. Sending one returns to the end.
-        transcript.contentView.scroll(to: .zero)
+        transcript.contentView.scroll(to: NSPoint(x: 0, y: content.frame.height - transcript.contentView.bounds.height))
         try await Task.sleep(for: .milliseconds(300))
+        let first = ada.messages(with: toBen)[0].id
+        let before = try place(of: first, in: transcript)
+        #expect(before > 0)
         try ben.sendText("Thanks!", to: toAda)
         try await eventually("a reply") { ada.messages(with: toBen).count == 8 }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(transcript.documentVisibleRect.minY < 20)
+        #expect(try place(of: first, in: transcript) == before)
         try ada.sendText("See you there.", to: toBen)
         try await Task.sleep(for: .seconds(1))
-        #expect(transcript.documentVisibleRect.maxY >= content.frame.height - 20)
+        #expect(transcript.documentVisibleRect.minY == 0)
 
         window.setContentSize(NSSize(width: 760, height: 1700))
         try await Task.sleep(for: .seconds(1))

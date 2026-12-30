@@ -132,6 +132,60 @@ func temporaryFolder() throws -> URL {
     }
 }
 
+@Suite struct MessageFilterTests {
+    private func message(_ body: MessageBody) -> ChatMessage {
+        ChatMessage(id: UUID(), order: 1, sentAt: Date(), isMine: true, body: body, state: .complete)
+    }
+
+    private func file(_ name: String) -> ChatMessage { message(.file(FileInfo(name: name, size: 1))) }
+
+    @Test func findsTextAndFileNamesInAnyCase() async throws {
+        let messages = [message(.text("The Budget is done")), file("BUDGET.xlsx"), message(.text("Lunch?")), file("a.png")]
+        #expect(try await MessageFilter(text: " budget ").matches(in: messages) { _ in nil } == [0, 1])
+        #expect(try await MessageFilter(text: "budget", kinds: [.document]).matches(in: messages) { _ in nil } == [1])
+        #expect(try await MessageFilter(kinds: [.document, .image]).matches(in: messages) { _ in nil } == [1, 3])
+        #expect(MessageFilter(text: "  ").isEmpty)
+    }
+
+    @Test func findsEveryPlaceToHighlight() {
+        let text = "Été, ÉTÉ 👩‍👩‍👧 été."
+        #expect(MessageFilter.ranges(of: "été", in: text).map { String(text[$0]) } == ["Été", "ÉTÉ", "été"])
+        #expect(MessageFilter.ranges(of: "", in: text).isEmpty)
+        #expect(MessageFilter.ranges(of: "aa", in: "aaaaa").count == 2)
+    }
+
+    @Test(arguments: [
+        ("a.png", [.image]), ("a.HEIC", [.image]), ("a.svg", [.image]), ("a.gif", [.image, .gif]), ("a.pdf", [.pdf]),
+        ("a.mov", [.movie]), ("a.mkv", [.movie]), ("a.mp3", [.audio]), ("a.ts", [.code]), ("a.py", [.code]),
+        ("a.json", [.code]), ("Makefile", [.code]), ("a.md", [.markdown]), ("a.txt", [.plaintext]),
+        ("a.docx", [.document]), ("a.csv", [.document]), ("a.zip", [.archive]), ("a.unknown", nil), ("LICENSE", nil),
+    ] as [(String, Set<ContentKind>?)])
+    func knowsKindsOfFiles(name: String, expected: Set<ContentKind>?) {
+        #expect(ContentKind.kinds(ofFileNamed: name) == expected)
+    }
+
+    @Test func looksInsideFilesWithUnknownNames() async throws {
+        let folder = try temporaryFolder()
+        try Data("Permission is granted".utf8).write(to: folder.appendingPathComponent("LICENSE"))
+        try Data([0, 1, 2, 0xFF]).write(to: folder.appendingPathComponent("a.unknown"))
+        let messages = [file("LICENSE"), file("a.unknown"), message(.text("LICENSE"))]
+        let url: @Sendable (ChatMessage) -> URL? = {
+            if case .file(let info) = $0.body { folder.appendingPathComponent(info.name) } else { nil }
+        }
+        #expect(try await MessageFilter(kinds: [.plaintext]).matches(in: messages, fileURL: url) == [0])
+        #expect(try await MessageFilter(kinds: [.binary]).matches(in: messages, fileURL: url) == [1])
+    }
+
+    @Test(arguments: [
+        ("See https://example.com.", true), ("example.com/a is up", true), ("Done. Next one: lunch", false),
+        ("Write to me@example.com", false), ("v1.2", false),
+    ])
+    func findsWebAddresses(text: String, expected: Bool) async throws {
+        let found = try await MessageFilter(kinds: [.link]).matches(in: [message(.text(text))]) { _ in nil }
+        #expect(found == (expected ? [0] : []))
+    }
+}
+
 @Suite struct FilePreviewTests {
     private func file(_ name: String, _ data: Data) throws -> URL {
         let url = try temporaryFolder().appendingPathComponent(name)
