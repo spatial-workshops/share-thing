@@ -139,7 +139,10 @@ struct SecureChannel {
     mutating func seal(_ plain: Data) throws -> Data {
         let box = try ChaChaPoly.seal(plain, using: sendKey, nonce: Self.nonce(sent))
         sent += 1
-        return box.ciphertext + box.tag
+        var sealed = Data(capacity: plain.count + 16)
+        sealed.append(box.ciphertext)
+        sealed.append(box.tag)
+        return sealed
     }
 
     mutating func open(_ sealed: Data) throws -> Data {
