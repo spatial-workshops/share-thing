@@ -67,7 +67,7 @@ private struct Clickable: ViewModifier {
         if #available(macOS 15, *) {
             content
                 .onHover { isHovering = $0 }
-                .pointerStyle(isClickable ? .link : nil)
+                .pointerStyle(isClickable ? .link : .default)
         } else {
             content
                 .onContinuousHover { phase in
