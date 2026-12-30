@@ -1,0 +1,50 @@
+name: macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# ShareThing supports macOS 13, but macos-15 is the oldest runner that GitHub offers.
+# The compiler still rejects anything that macOS 13 doesn't have.
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build.sh --universal
+      - name: Send a message to itself in the real app
+        run: scripts/smoke-test.sh "$RUNNER_TEMP/desktop"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: ignore
+      - run: ditto -c -k --keepParent dist/ShareThing.app dist/ShareThing.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShareThing-ad-hoc
+          path: dist/ShareThing.zip
