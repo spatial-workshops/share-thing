@@ -67,7 +67,7 @@ import UserNotifications
 
     /// Checks that rows cover the visible part without gaps or overlaps, and that few have a view.
     private func expectFilled(_ list: MessageListView, _ comment: Comment, isFull: Bool = true) {
-        let (visible, frames) = (list.contentView.bounds, list.rowFrames.values.sorted { $0.minY < $1.minY })
+        let (visible, frames) = (list.contentView.bounds, list.rowFrames.values.sorted { ($0.minY, $0.maxY) < ($1.minY, $1.maxY) })
         let height = visible.height
         #expect((frames.first?.minY ?? .infinity) <= max(16, visible.minY), comment)
         if isFull { #expect((frames.last?.maxY ?? 0) >= visible.maxY - 16, comment) }

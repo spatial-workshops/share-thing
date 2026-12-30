@@ -879,18 +879,21 @@ extension ShareNode: PeerLinkDelegate {
             let other = messages.last { !$0.isMine && $0.messageID == part?.message }
             order = other?.order ?? (messages.last?.order ?? 0) + 1
         }
+        // Text that was added to a message that is already here is an edit, not news.
+        let isEdit = message.revision != nil
+            && messages(with: contact.id).contains { !$0.isMine && $0.messageID == part?.message }
         let received = ChatMessage(
             id: id, order: order, sentAt: message.sentAt, isMine: false, body: message.body,
             state: destination == nil ? .complete : .waiting, part: part, revision: message.revision)
         // Without an acknowledgment they will send it again, so nothing is lost if saving fails.
         guard record(received, in: contact.id) else { return nil }
-        if let index = contacts.firstIndex(where: { $0.id == contact.id }), !contacts[index].hasUnread {
+        if !isEdit, let index = contacts.firstIndex(where: { $0.id == contact.id }), !contacts[index].hasUnread {
             contacts[index].hasUnread = true
             saveState()
         }
         if destination == nil {
             post(.ack(message.id), on: link)
-            onReceive(received, contact)
+            if !isEdit { onReceive(received, contact) }
         }
         return destination
     }

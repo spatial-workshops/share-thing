@@ -79,8 +79,7 @@ struct MessageRow: View {
                 .background(.paper)
             }
         }
-        .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
+        .background(RowHover(isHovering: $isHovering))
     }
 
     private var toolbar: some View {
