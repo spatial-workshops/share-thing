@@ -41,14 +41,16 @@ struct ShareThingApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activity: NSObjectProtocol?
+    private var menuBarIcon: MenuBarIcon?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Keep connections alive in the background. The Mac can still go to sleep.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Staying connected to collaborators")
+        menuBarIcon = MenuBarIcon()
     }
 
-    // Keep receiving when the window is closed. Clicking the Dock icon opens it again.
+    // Keep receiving when the window is closed. Clicking the Dock or menu bar icon opens it again.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 

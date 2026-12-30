@@ -31,6 +31,8 @@ ShareThing uses TCP port 9999. To use another, change it in Settings and have ot
 
 Return sends a message, and Shift-Return starts a new line. Share files with the **+** next to the message field, by dropping them on the window, or by pasting them. Folders are sent as zip files.
 
+ShareThing keeps receiving when its window is closed. Click its icon in the menu bar or the Dock to bring the window back.
+
 ### Try it on one Mac
 
 Add yourself as a collaborator with the address `localhost`. Everything you send goes through a real, encrypted connection and comes back as a received copy, so each message and file appears twice: once from you and once from the collaborator.
@@ -89,4 +91,4 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Storage** is in `~/Library/Application Support/ShareThing`, unencrypted unless FileVault is on. Shared files are copied there. Removing a collaborator deletes their conversation and files from your Mac only.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
-The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send a message to itself, and saves screenshots.
+The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send a message to itself, clicks its menu bar icon, and saves screenshots.
