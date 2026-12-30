@@ -24,78 +24,81 @@ struct ContentView: View {
     @State private var isDropTarget = false
     @State private var isChoosingFile = false
     @State private var error: String?
-    @Environment(\.controlActiveState) private var windowState
 
     private var selected: Contact? { node.contacts.first { $0.id == session.selection } }
 
     var body: some View {
+        content
+            .frame(minWidth: 420, minHeight: 360)
+            .background(.white)
+            .overlay { if isDropTarget, let selected { dropHint(for: selected) } }
+            .dropDestination(for: URL.self) { urls, _ in
+                attach(urls)
+            } isTargeted: {
+                isDropTarget = $0
+            }
+            .fileImporter(
+                isPresented: $isChoosingFile, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result { attach(urls) }
+            }
+            .sheet(item: $session.sheet) { sheet(for: $0) }
+            .modifier(ReadTracker(node: node, session: session))
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             CollaboratorBar(node: node, session: session)
             Line()
-            if let problem = node.listenerProblem {
-                Banner(text: problem, action: "Settings…") { session.sheet = .settings }
-            }
-            if let notice = error ?? node.notice {
-                Banner(text: notice, action: "Dismiss") {
-                    error = nil
-                    node.notice = nil
-                }
-            }
-            ForEach(node.requests) { request in
-                RequestBanner(request: request) {
-                    if let contact = node.acceptRequest(request.peerID) { session.selection = contact.id }
-                } decline: {
-                    node.declineRequest(request.peerID)
-                }
-            }
+            banners
             if let selected {
                 conversation(with: selected)
             } else {
                 welcome
             }
         }
-        .frame(minWidth: 420, minHeight: 360)
+    }
+
+    @ViewBuilder private var banners: some View {
+        if let problem = node.listenerProblem {
+            Banner(text: problem, action: "Settings…") { session.sheet = .settings }
+        }
+        if let notice = error ?? node.notice {
+            Banner(text: notice, action: "Dismiss") {
+                error = nil
+                node.notice = nil
+            }
+        }
+        ForEach(node.requests) { request in
+            RequestBanner(request: request) {
+                if let contact = node.acceptRequest(request.peerID) { session.selection = contact.id }
+            } decline: {
+                node.declineRequest(request.peerID)
+            }
+        }
+    }
+
+    private func dropHint(for contact: Contact) -> some View {
+        Text("Share with \(contact.name)")
+            .font(.lexendBold(20))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.white.opacity(0.9))
+            .border(.black, width: 6)
+            .allowsHitTesting(false)
+    }
+
+    private func sheet(for sheet: Session.Sheet) -> some View {
+        Group {
+            switch sheet {
+            case .add: ContactSheet(node: node, session: session, contact: nil)
+            case .edit(let contact): ContactSheet(node: node, session: session, contact: contact)
+            case .settings: SettingsSheet(node: node)
+            }
+        }
+        .font(.lexend())
+        .foregroundStyle(.black)
         .background(.white)
-        .overlay {
-            if isDropTarget, let selected {
-                Text("Share with \(selected.name)")
-                    .font(.lexendBold(20))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.white.opacity(0.9))
-                    .border(.black, width: 6)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            attach(urls)
-        } isTargeted: {
-            isDropTarget = $0
-        }
-        .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) {
-            if case .success(let urls) = $0 { attach(urls) }
-        }
-        .sheet(item: $session.sheet) { sheet in
-            Group {
-                switch sheet {
-                case .add: ContactSheet(node: node, session: session, contact: nil)
-                case .edit(let contact): ContactSheet(node: node, session: session, contact: contact)
-                case .settings: SettingsSheet(node: node)
-                }
-            }
-            .font(.lexend())
-            .foregroundStyle(.black)
-            .background(.white)
-            .preferredColorScheme(.light)
-        }
-        .onChange(of: node.contacts.map(\.id), initial: true) {
-            if selected == nil { session.selection = node.contacts.first?.id }
-        }
-        .onChange(of: selected?.hasUnread) { markRead() }
-        .onChange(of: session.selection) { markRead() }
-        .onChange(of: windowState) { markRead() }
-        .onChange(of: node.contacts.filter(\.hasUnread).count + node.requests.count, initial: true) { _, count in
-            NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
-        }
+        .preferredColorScheme(.light)
     }
 
     private func conversation(with contact: Contact) -> some View {
@@ -128,11 +131,6 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 
-    private func markRead() {
-        guard windowState != .inactive, let selected, selected.hasUnread else { return }
-        node.markRead(selected.id)
-    }
-
     @discardableResult
     private func attach(_ urls: [URL]) -> Bool {
         let files = urls.filter(\.isFileURL)
@@ -161,6 +159,34 @@ struct ContentView: View {
                 }
             }
         }
+    }
+}
+
+/// Keeps a collaborator selected, marks what is on screen as read, and counts the rest on the Dock icon.
+private struct ReadTracker: ViewModifier {
+    let node: ShareNode
+    let session: Session
+    @Environment(\.controlActiveState) private var windowState
+
+    private var selected: Contact? { node.contacts.first { $0.id == session.selection } }
+    private var waitingCount: Int { node.contacts.filter(\.hasUnread).count + node.requests.count }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: node.contacts.map(\.id), initial: true) {
+                if selected == nil { session.selection = node.contacts.first?.id }
+            }
+            .onChange(of: selected?.hasUnread, initial: true) { markRead() }
+            .onChange(of: session.selection) { markRead() }
+            .onChange(of: windowState) { markRead() }
+            .onChange(of: waitingCount, initial: true) { _, count in
+                NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
+            }
+    }
+
+    private func markRead() {
+        guard windowState != .inactive, let selected, selected.hasUnread else { return }
+        node.markRead(selected.id)
     }
 }
 
