@@ -5,6 +5,8 @@ import SwiftUI
 struct ComposerView: View {
     let recipient: String
     @Binding var draft: Draft
+    /// Typing goes to the message field when this becomes true.
+    var wantsFocus = true
     let chooseFile: () -> Void
     let attach: ([URL]) -> Void
     let send: () -> Void
@@ -29,7 +31,7 @@ struct ComposerView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 SquareButton(symbol: "plus", label: "Share a file", action: chooseFile)
-                MessageField(text: $draft.text, height: $height, submit: send, attach: attach)
+                MessageField(text: $draft.text, height: $height, wantsFocus: wantsFocus, submit: send, attach: attach)
                     .frame(height: height)
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
@@ -75,6 +77,7 @@ struct MessageField: NSViewRepresentable {
 
     @Binding var text: String
     @Binding var height: CGFloat
+    let wantsFocus: Bool
     let submit: () -> Void
     let attach: ([URL]) -> Void
 
@@ -107,8 +110,11 @@ struct MessageField: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let gainsFocus = wantsFocus && !context.coordinator.field.wantsFocus
         context.coordinator.field = self
         guard let view = scroll.documentView as? MessageTextView else { return }
+        // Not during a view update.
+        if gainsFocus { Task { view.window?.makeFirstResponder(view) } }
         view.attach = attach
         if view.string != text {
             view.string = text

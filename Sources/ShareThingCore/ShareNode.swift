@@ -95,8 +95,13 @@ public final class ShareNode: ObservableObject {
 
     /// Where a message's file is stored. Nil if there is no file or it has not arrived yet.
     public func fileURL(of message: ChatMessage, with contact: UUID) -> URL? {
-        guard case .file(let info) = message.body, message.isMine || message.state == .complete else { return nil }
-        return store.fileURL(contact: contact, message: message.id, name: info.name)
+        store.fileURL(of: message, contact: contact)
+    }
+
+    /// The positions in `messages(with:)` of those that match a filter. Searches in the background.
+    public func search(_ filter: MessageFilter, in contact: UUID) async throws -> [Int] {
+        let store = store
+        return try await filter.matches(in: messages(with: contact)) { store.fileURL(of: $0, contact: contact) }
     }
 
     // MARK: Lifecycle

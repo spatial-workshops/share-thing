@@ -31,6 +31,8 @@ ShareThing uses TCP port 9999. To use another, change it in Settings and have ot
 
 Return sends a message, and Shift-Return starts a new line. Share files with the **+** next to the message field, by dropping them on the window, or by pasting them. Folders are sent as zip files.
 
+To find something in a conversation, click the filter button above the message field. Type at least three characters to show only messages and file names that contain the text, and click kinds of content, such as **No attachments**, **Images** or **URLs**, to show only those. With several kinds selected, messages of any of them are shown. The **x** shows everything again, and so does hiding the filter bar. The filter looks at names, not inside files.
+
 ShareThing keeps receiving when its window is closed. Click its icon in the menu bar or the Dock to bring the window back.
 
 ### Try it on one Mac
@@ -89,6 +91,7 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Identity:** each Mac has a key pair, and proves it owns the key when it connects. ShareThing remembers a collaborator's key from the first connection and refuses a different computer at the same address. That first connection is trusted without a check. A stranger can only ask to connect; nothing else is received until you accept.
 - **Encryption:** connections use X25519 key agreement and ChaCha20-Poly1305 from Apple's CryptoKit. The handshake in `Wire.swift` is specific to this app and hasn't been independently reviewed.
 - **Storage** is in `~/Library/Application Support/ShareThing`, unencrypted unless FileVault is on. Shared files are copied there. Removing a collaborator deletes their conversation and files from your Mac only.
+- **Long conversations:** only the rows near the visible part of a conversation have views. Older messages load as you scroll up, and rows that are far away are unloaded. The filter searches the whole conversation in the background.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
 The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send a message to itself, clicks its menu bar icon, and saves screenshots.

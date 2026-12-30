@@ -3,28 +3,52 @@ import QuickLook
 import ShareThingCore
 import SwiftUI
 
+/// The messages that a filter found.
+struct SearchResults {
+    let filter: MessageFilter
+    let messages: [ChatMessage]
+    /// Positions in `messages`.
+    let matches: [Int]
+}
+
+/// A conversation, or the part of it that matches a filter.
 struct TranscriptView: View {
     @ObservedObject var node: ShareNode
     let contact: Contact
+    /// Nil to show everything.
+    let results: SearchResults?
+    @Binding var isFilterBarShown: Bool
+
+    @StateObject private var position = TranscriptPosition()
     @State private var quickLook: URL?
 
     var body: some View {
-        let messages = node.messages(with: contact.id)
         VStack(spacing: 0) {
-            GeometryReader { geometry in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            MessageRow(
-                                node: node, contact: contact, message: message,
-                                showsAuthor: startsGroup(at: index, in: messages), quickLook: $quickLook)
-                        }
+            MessageList(
+                source: source, position: position,
+                newestOwnMessage: node.messages(with: contact.id).last { $0.isMine }?.id,
+                actions: RowActions(
+                    retry: { [node, contact] in node.retry($0, with: contact.id) }, quickLook: { quickLook = $0 }))
+                .overlay {
+                    if let results, results.matches.isEmpty {
+                        Text("No messages match this filter.").foregroundStyle(.black.opacity(0.6))
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottomLeading)
-                    .background(BottomFollower(newestOwnMessage: messages.last { $0.isMine }?.id))
                 }
-            }
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 8) {
+                        if position.isFarFromEnd {
+                            Button { position.scrollToEnd() } label: { Label("Latest", systemImage: "arrow.down") }
+                                .buttonStyle(BlackButtonStyle(filled: true))
+                                .help("Go to the newest message")
+                        }
+                        SquareButton(
+                            symbol: "line.3.horizontal.decrease",
+                            label: isFilterBarShown ? "Hide the filter bar" : "Filter messages", isOn: isFilterBarShown
+                        ) { isFilterBarShown.toggle() }
+                    }
+                    .padding(12)
+                    .padding(.trailing, scrollerWidth)
+                }
             if let explanation = node.status(of: contact.id).explanation(for: contact.name) {
                 Text(explanation)
                     .font(.lexend(12))
@@ -37,156 +61,34 @@ struct TranscriptView: View {
         .quickLookPreview($quickLook)
     }
 
+    /// The space that a scroll bar takes if it is always visible.
+    private var scrollerWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+
+    private var source: MessageSource {
+        let current = node.messages(with: contact.id)
+        guard let results else {
+            return MessageSource(filter: MessageFilter(), messages: current, matches: nil, model: model)
+        }
+        // Messages change in place as they are delivered. After one was added, positions are
+        // out of date until the next search finishes.
+        let messages = current.count == results.messages.count ? current : results.messages
+        return MessageSource(filter: results.filter, messages: messages, matches: results.matches, model: model)
+    }
+
+    private func model(of message: ChatMessage, after previous: ChatMessage?, query: String) -> RowModel {
+        RowModel(
+            message: message,
+            author: startsGroup(message, after: previous) ? message.isMine ? node.displayName : contact.name : nil,
+            fileURL: node.fileURL(of: message, with: contact.id),
+            progress: node.progress(of: message.id), query: query)
+    }
+
     /// Messages in a row from the same person share one heading, unless they are five minutes apart.
-    private func startsGroup(at index: Int, in messages: [ChatMessage]) -> Bool {
-        guard index > 0 else { return true }
-        let (previous, message) = (messages[index - 1], messages[index])
+    private func startsGroup(_ message: ChatMessage, after previous: ChatMessage?) -> Bool {
+        guard let previous else { return true }
         return previous.isMine != message.isMine || message.sentAt.timeIntervalSince(previous.sentAt) > 300
-    }
-}
-
-private struct MessageRow: View {
-    @ObservedObject var node: ShareNode
-    let contact: Contact
-    let message: ChatMessage
-    let showsAuthor: Bool
-    @Binding var quickLook: URL?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if showsAuthor {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(message.isMine ? node.displayName : contact.name).font(.lexendBold())
-                    Text(time).font(.lexend(11)).foregroundStyle(.black.opacity(0.6))
-                }
-                .padding(.top, 12)
-            }
-            switch message.body {
-            case .text(let text):
-                Text(Self.linked(text))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .file(let info):
-                FileCard(
-                    info: info, url: node.fileURL(of: message, with: contact.id),
-                    progress: node.progress(of: message.id), quickLook: $quickLook)
-            }
-            if case .failed(let reason) = message.state {
-                HStack(spacing: 8) {
-                    Text(message.isMine ? "Not delivered. \(reason)" : "Not received. \(reason)")
-                    if message.isMine {
-                        Button("Try again") { node.retry(message.id, with: contact.id) }.underline().buttonStyle(.plain)
-                    }
-                }
-                .font(.lexend(11))
-            } else if message.isMine, message.state == .waiting, node.progress(of: message.id) == nil {
-                Text("Not delivered yet").font(.lexend(11)).foregroundStyle(.black.opacity(0.6))
-            }
-        }
-        .padding(.vertical, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var time: String {
-        Calendar.current.isDateInToday(message.sentAt)
-            ? message.sentAt.formatted(date: .omitted, time: .shortened)
-            : message.sentAt.formatted(date: .abbreviated, time: .shortened)
-    }
-
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// Makes web and email addresses clickable.
-    private static func linked(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        let matches = linkDetector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-        for match in matches {
-            guard let url = match.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased()),
-                  let range = Range(match.range, in: text), let linked = Range(range, in: result) else { continue }
-            result[linked].link = url
-            result[linked].foregroundColor = .black
-            result[linked].underlineStyle = .single
-        }
-        return result
-    }
-}
-
-/// A shared file: its preview, name, and size. Clicking it opens Quick Look.
-private struct FileCard: View {
-    let info: FileInfo
-    /// Nil until the file has arrived.
-    let url: URL?
-    let progress: Double?
-    @Binding var quickLook: URL?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                quickLook = url
-            } label: {
-                FilePreviewView(name: info.name, url: url, maximumSize: CGSize(width: 280, height: 200))
-            }
-            .buttonStyle(.plain)
-            .disabled(url == nil)
-            .modifier(FileDrag(url: url))
-            .contextMenu {
-                if let url {
-                    Button("Open") { NSWorkspace.shared.open(url) }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                    Button("Save As…") { save(url) }
-                }
-            }
-            HStack(spacing: 8) {
-                Text(info.size.formatted(.byteCount(style: .file))).foregroundStyle(.black.opacity(0.6))
-                if let progress {
-                    ProgressBar(value: progress).frame(width: 120)
-                } else if let url {
-                    Button("Save As…") { save(url) }.underline().buttonStyle(.plain)
-                }
-            }
-            .font(.lexend(11))
-        }
-    }
-
-    private func save(_ url: URL) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = url.lastPathComponent
-        panel.directoryURL = .downloadsDirectory
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do {
-            // The panel has already asked about replacing an existing file.
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.trashItem(at: destination, resultingItemURL: nil)
-            }
-            try FileManager.default.copyItem(at: url, to: destination)
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-}
-
-private struct FileDrag: ViewModifier {
-    let url: URL?
-
-    func body(content: Content) -> some View {
-        if let url {
-            content.onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
-        } else {
-            content
-        }
-    }
-}
-
-private struct ProgressBar: View {
-    let value: Double
-
-    var body: some View {
-        GeometryReader { geometry in
-            Rectangle().fill(.black).frame(width: geometry.size.width * min(max(value, 0), 1))
-        }
-        .frame(height: 8)
-        .border(.black, width: Style.line)
-        .accessibilityElement()
-        .accessibilityLabel("Progress")
-        .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
     }
 }

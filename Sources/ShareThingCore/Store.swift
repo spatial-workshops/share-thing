@@ -63,10 +63,11 @@ struct Store: Sendable {
         let data = try Data(contentsOf: url)
         var messages: [UUID: ChatMessage] = [:]
         var lines = 0
+        let decoder = JSONDecoder()
         for line in data.split(separator: UInt8(ascii: "\n")) {
             lines += 1
             // A crash can leave half a line at the end. Skip it.
-            guard let message = try? JSONDecoder().decode(ChatMessage.self, from: Data(line)) else { continue }
+            guard let message = try? decoder.decode(ChatMessage.self, from: Data(line)) else { continue }
             messages[message.id] = message
         }
         let sorted = messages.values.sorted(by: ChatMessage.precedes)
@@ -101,6 +102,12 @@ struct Store: Sendable {
     func fileURL(contact: UUID, message: UUID, name: String) -> URL {
         root.appendingPathComponent("files/\(contact.uuidString)/\(message.uuidString)")
             .appendingPathComponent(Self.safeFileName(name), isDirectory: false)
+    }
+
+    /// Where a message's file is. Nil if there is no file or it has not arrived yet.
+    func fileURL(of message: ChatMessage, contact: UUID) -> URL? {
+        guard case .file(let info) = message.body, message.isMine || message.state == .complete else { return nil }
+        return fileURL(contact: contact, message: message.id, name: info.name)
     }
 
     /// Reduces a name chosen by another computer to one that can't leave its folder or hide itself.

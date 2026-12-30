@@ -1,3 +1,4 @@
+import ShareThingCore
 import SwiftUI
 
 extension Font {
@@ -7,6 +8,27 @@ extension Font {
 
 enum Style {
     static let line: CGFloat = 2
+    /// #ff9900, behind text that matches the filter.
+    static let highlight = Color(.sRGB, red: 1, green: 0.6, blue: 0)
+}
+
+extension String {
+    /// The text with every match of `query` highlighted.
+    func highlighting(_ query: String) -> AttributedString {
+        var result = AttributedString(self)
+        result.highlight(query, in: self)
+        return result
+    }
+}
+
+extension AttributedString {
+    /// - Parameter text: The same text as a string.
+    mutating func highlight(_ query: String, in text: String) {
+        for match in MessageFilter.ranges(of: query, in: text) {
+            guard let range = Range(match, in: self) else { continue }
+            self[range].backgroundColor = Style.highlight
+        }
+    }
 }
 
 /// A solid black line, horizontal by default.
@@ -38,13 +60,14 @@ struct BlackButtonStyle: ButtonStyle {
 struct SquareButton: View {
     let symbol: String
     let label: String
+    var isOn = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 14, weight: .bold)).frame(width: 4)
         }
-        .buttonStyle(BlackButtonStyle())
+        .buttonStyle(BlackButtonStyle(filled: isOn))
         .help(label)
         .accessibilityLabel(label)
     }
