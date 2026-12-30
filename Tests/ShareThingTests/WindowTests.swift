@@ -62,21 +62,8 @@ import Testing
         return context.makeImage()!
     }
 
-    private func makeFiles() async throws -> (image: URL, pdf: URL, video: URL, code: URL, other: URL) {
-        let folder = try temporaryFolder()
-        let image = folder.appendingPathComponent("palette.png")
-        try #require(NSBitmapImageRep(cgImage: picture()).representation(using: .png, properties: [:])).write(to: image)
-
-        let pdf = folder.appendingPathComponent("brief.pdf")
-        var page = CGRect(x: 0, y: 0, width: 612, height: 792)
-        let context = try #require(CGContext(pdf as CFURL, mediaBox: &page, nil))
-        context.beginPDFPage(nil)
-        context.fill(CGRect(x: 72, y: 600, width: 300, height: 60))
-        context.endPDFPage()
-        context.closePDF()
-
-        let video = folder.appendingPathComponent("clip.mp4")
-        let writer = try AVAssetWriter(outputURL: video, fileType: .mp4)
+    private nonisolated static func writeVideo(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360,
         ])
@@ -96,6 +83,23 @@ import Testing
         }
         input.markAsFinished()
         await writer.finishWriting()
+    }
+
+    private func makeFiles() async throws -> (image: URL, pdf: URL, video: URL, code: URL, other: URL) {
+        let folder = try temporaryFolder()
+        let image = folder.appendingPathComponent("palette.png")
+        try #require(NSBitmapImageRep(cgImage: picture()).representation(using: .png, properties: [:])).write(to: image)
+
+        let pdf = folder.appendingPathComponent("brief.pdf")
+        var page = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let context = try #require(CGContext(pdf as CFURL, mediaBox: &page, nil))
+        context.beginPDFPage(nil)
+        context.fill(CGRect(x: 72, y: 600, width: 300, height: 60))
+        context.endPDFPage()
+        context.closePDF()
+
+        let video = folder.appendingPathComponent("clip.mp4")
+        try await Self.writeVideo(to: video)
 
         let code = folder.appendingPathComponent("hello.py")
         try Data("import sys\n\ndef hello(name):\n    print(f\"Hello, {name}\")\n\nhello(sys.argv[1])\n# more\n".utf8).write(to: code)
