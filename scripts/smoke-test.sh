@@ -107,7 +107,11 @@ check_pointer "Hello from" text
 check_pointer "notes.txt" hand
 check_pointer "Save As" hand
 check_pointer "11 bytes" arrow
-check_pointer "Save As" hand
+check_pointer "notes.txt" hand
+check_pointer "Share a file" hand
+check_pointer "notes.txt" hand
+check_pointer "Message Myself" text
+check_pointer "notes.txt" hand
 check_pointer "Send" arrow
 
 # Puts the window away with one command, then clicks the menu bar icon.

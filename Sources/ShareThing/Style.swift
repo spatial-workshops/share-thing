@@ -66,7 +66,12 @@ private struct Clickable: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 15, *) {
             content
-                .onHover { isHovering = $0 }
+                .onHover {
+                    isHovering = $0
+                    // Each message has a hosting view of its own. When the pointer jumps from one to something
+                    // outside it, SwiftUI doesn't take the pointing hand back.
+                    if !$0, isClickable { NSCursor.arrow.set() }
+                }
                 .pointerStyle(isClickable ? .link : .default)
         } else {
             content
