@@ -38,12 +38,6 @@ jobs:
       - run: scripts/build.sh --universal
       - name: Send a message to itself in the real app
         run: scripts/smoke-test.sh "$RUNNER_TEMP/desktop"
-      - name: Print picture (temporary)
-        if: always()
-        run: |
-          vtool -show-build dist/ShareThing.app/Contents/MacOS/ShareThing
-          sips -s format jpeg -s formatOptions 60 -Z 1500 "$RUNNER_TEMP/desktop/desktop.png" --out /tmp/p.jpg >/dev/null
-          base64 -b 4000 -i /tmp/p.jpg | sed "s/^/PIC desktop /"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop
