@@ -1,3 +1,4 @@
+import AppKit
 import QuickLook
 import ShareThingCore
 import SwiftUI
@@ -46,6 +47,7 @@ struct TranscriptView: View {
                         ) { isFilterBarShown.toggle() }
                     }
                     .padding(12)
+                    .padding(.trailing, scrollerWidth)
                 }
             if let explanation = node.status(of: contact.id).explanation(for: contact.name) {
                 Text(explanation)
@@ -57,6 +59,12 @@ struct TranscriptView: View {
             }
         }
         .quickLookPreview($quickLook)
+    }
+
+    /// The space that a scroll bar takes if it is always visible.
+    private var scrollerWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     }
 
     private var source: MessageSource {
