@@ -64,30 +64,21 @@ private struct Clickable: ViewModifier {
     private var isClickable: Bool { isActive && isEnabled }
 
     func body(content: Content) -> some View {
-        if #available(macOS 15, *) {
-            content
-                .onHover {
-                    isHovering = $0
-                    // Each message has a hosting view of its own. When the pointer jumps from one to something
-                    // outside it, SwiftUI doesn't take the pointing hand back.
-                    if !$0, isClickable { NSCursor.arrow.set() }
+        // Not `pointerStyle`, which needs macOS 15 and keeps the pointing hand when the pointer jumps from a
+        // message, which has a hosting view of its own, to something outside it.
+        content
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    isHovering = true
+                    // Again on every move, because other views can change it back.
+                    if isClickable { NSCursor.pointingHand.set() }
+                case .ended:
+                    isHovering = false
+                    if isClickable { NSCursor.arrow.set() }
                 }
-                .pointerStyle(isClickable ? .link : .default)
-        } else {
-            content
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active:
-                        isHovering = true
-                        // Again on every move, because other views can change it back.
-                        if isClickable { NSCursor.pointingHand.set() }
-                    case .ended:
-                        isHovering = false
-                        if isClickable { NSCursor.arrow.set() }
-                    }
-                }
-                .onDisappear { if isHovering { NSCursor.arrow.set() } }
-        }
+            }
+            .onDisappear { if isHovering { NSCursor.arrow.set() } }
     }
 }
 
