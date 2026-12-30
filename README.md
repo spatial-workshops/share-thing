@@ -89,4 +89,4 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Storage** is in `~/Library/Application Support/ShareThing`, unencrypted unless FileVault is on. Shared files are copied there. Removing a collaborator deletes their conversation and files from your Mac only.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
-The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, launches it, and saves screenshots of the window.
+The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send a message to itself, and saves screenshots.
