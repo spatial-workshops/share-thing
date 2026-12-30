@@ -25,6 +25,7 @@ struct ComposerView: View {
                     }
                 }
                 .scrollIndicators(.never)
+                .fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 SquareButton(symbol: "plus", label: "Share a file", action: chooseFile)

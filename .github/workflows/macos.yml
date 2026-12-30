@@ -76,3 +76,21 @@ jobs:
         with:
           name: ShareThing-ad-hoc
           path: dist/ShareThing.zip
+
+  newest-xcode-temporary:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version && swift test
+
+  command-line-tools-temporary:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          swift --version
+          scripts/build.sh --universal
+          lipo -info dist/ShareThing.app/Contents/MacOS/ShareThing

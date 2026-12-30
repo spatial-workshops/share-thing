@@ -32,6 +32,7 @@ struct FilePreviewView: View {
                     .font(.lexend(11))
                     .lineLimit(6)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(8)
                     .frame(width: maximumSize.width, alignment: .leading)
                 Line()
@@ -57,11 +58,12 @@ struct FilePreviewView: View {
     }
 
     private func picture(_ image: CGImage) -> some View {
-        Image(decorative: image, scale: 1)
+        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
+        let scale = min(maximumSize.width / width, maximumSize.height / height)
+        return Image(decorative: image, scale: 1)
             .resizable()
-            .scaledToFit()
+            .frame(width: width * scale, height: height * scale)
             .frame(width: maximumSize.width)
-            .frame(maxHeight: maximumSize.height)
     }
 
     private var icon: NSImage {

@@ -30,7 +30,9 @@ struct ContactSheet: View {
             Text(address.isEmpty || parsedAddress != nil
                  ? "Port \(String(PeerAddress.defaultPort)) is used unless you add another, like 192.168.1.20:8888."
                  : "Enter a hostname or an IP address.")
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.lexend(12))
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -85,6 +87,7 @@ struct SettingsSheet: View {
                 if parsedPort == nil { Text("Choose a port from 1024 to 65535.") }
             }
             .font(.lexend(12))
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }

@@ -107,6 +107,7 @@ private struct MessageRow: View {
             guard let url = match.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased()),
                   let range = Range(match.range, in: text), let linked = Range(range, in: result) else { continue }
             result[linked].link = url
+            result[linked].foregroundColor = .black
             result[linked].underlineStyle = .single
         }
         return result
