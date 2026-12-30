@@ -48,7 +48,7 @@ func move(to point: CGPoint) {
 }
 
 /// The name of the shape that the pointer has now.
-@MainActor func pointer() -> String {
+func pointer() -> String {
     guard let current = NSCursor.currentSystem else { return "unknown" }
     let known: [(String, NSCursor)] = [("hand", .pointingHand), ("arrow", .arrow), ("text", .iBeam)]
     return known.first { $0.1.hotSpot == current.hotSpot && $0.1.image.size == current.image.size }?.0
