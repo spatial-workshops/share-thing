@@ -1,6 +1,8 @@
 #!/bin/bash
 # Launches dist/ShareThing.app with itself as a collaborator and one unsent message,
-# and checks that the message arrives. Saves a picture of the screen in the given folder.
+# and checks that the message arrives. Then checks that clicking the menu bar icon brings the
+# window back. Saves pictures of the screen in the given folder.
+# The terminal needs permission to control the computer (Accessibility).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pictures=${1:?usage: scripts/smoke-test.sh FOLDER}
@@ -19,16 +21,57 @@ JSON
 
 open -n dist/ShareThing.app --args --data-folder "$data"
 trap 'pkill -f -- "--data-folder $data" || true' EXIT
+
+fail() {
+  screencapture -x "$pictures/failure.png" || true
+  echo "$1" >&2
+  exit 1
+}
+
+arrived=
 for _ in $(seq 30); do
-  if grep -q '"isMine":false' "$conversation"; then
-    sleep 2
-    screencapture -x "$pictures/desktop.png" || true
-    echo "The message arrived."
-    exit
-  fi
+  if grep -q '"isMine":false' "$conversation"; then arrived=1; break; fi
   sleep 1
 done
+if [ -z "$arrived" ]; then
+  cat "$conversation" >&2
+  fail "The message didn't arrive."
+fi
+echo "The message arrived."
+sleep 2
 screencapture -x "$pictures/desktop.png" || true
-echo "The message didn't arrive." >&2
-cat "$conversation" >&2
-exit 1
+
+# Runs one AppleScript command on the app that this script launched.
+pid=$(pgrep -f -- "--data-folder $data" | head -1)
+app() {
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1"
+}
+in_front='return frontmost and visible and (count of (windows whose value of attribute "AXMinimized" is false)) is 1'
+in_back='return not frontmost'
+
+# Waits for a condition to be true.
+expect() {
+  for _ in $(seq 20); do
+    if [ "$(app "$2")" = true ]; then return; fi
+    sleep 0.5
+  done
+  fail "$1"
+}
+
+# Puts the window away with one command, then clicks the menu bar icon.
+check_icon() {
+  local state=$1 command=$2
+  app "$command" >/dev/null
+  sleep 1
+  open -a Finder
+  expect "Finder didn't come to the front ($state)." "$in_back"
+  app 'click menu bar item 1 of menu bar 2' >/dev/null
+  expect "The menu bar icon didn't bring the window back ($state)." "$in_front"
+  echo "The menu bar icon works: $state."
+}
+
+check_icon "behind another app" 'return true'
+check_icon "hidden" 'set visible to false'
+check_icon "minimized" 'set value of attribute "AXMinimized" of window 1 to true'
+check_icon "closed" 'click (first button of window 1 whose subrole is "AXCloseButton")'
+screencapture -x "$pictures/desktop-after-menu-bar.png" || true
