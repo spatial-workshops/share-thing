@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// What has been typed and attached for one collaborator but not sent.
 struct Draft {
     struct Attachment: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let url: URL
     }
     var text = ""
@@ -23,6 +23,8 @@ struct ContentView: View {
     @State private var drafts: [UUID: Draft] = [:]
     @State private var isDropTarget = false
     @State private var isChoosingFile = false
+    /// The message that the chosen files are for. Nil for the one being written.
+    @State private var fileTarget: MessageEdit?
     @State private var error: String?
 
     private var selected: Contact? { node.contacts.first { $0.id == session.selection } }
@@ -40,7 +42,8 @@ struct ContentView: View {
             .fileImporter(
                 isPresented: $isChoosingFile, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true
             ) { result in
-                if case .success(let urls) = result { attach(urls) }
+                guard case .success(let urls) = result else { return }
+                if let fileTarget { fileTarget.attach(urls) } else { attach(urls) }
             }
             .sheet(item: $session.sheet) { sheet(for: $0) }
             .modifier(ReadTracker(node: node, session: session))
@@ -104,7 +107,10 @@ struct ContentView: View {
         ConversationView(
             node: node, session: session, contact: contact,
             draft: Binding(get: { drafts[contact.id] ?? Draft() }, set: { drafts[contact.id] = $0 }),
-            chooseFile: { isChoosingFile = true },
+            chooseFile: {
+                fileTarget = $0
+                isChoosingFile = true
+            },
             attach: { attach($0) },
             send: { send(to: contact.id) })
             // A new view for each collaborator, so that each starts at the newest message without a filter.
@@ -135,9 +141,10 @@ struct ContentView: View {
 
     private func send(to contact: UUID) {
         guard let draft = drafts[contact], !draft.isEmpty else { return }
+        let message = UUID()
         do {
             let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { try node.sendText(text, to: contact) }
+            if !text.isEmpty { try node.sendText(text, to: contact, in: message) }
         } catch {
             self.error = error.localizedDescription
             return
@@ -146,7 +153,7 @@ struct ContentView: View {
         Task {
             for attachment in draft.attachments {
                 do {
-                    try await node.sendFile(at: attachment.url, to: contact)
+                    try await node.sendFile(at: attachment.url, to: contact, in: message)
                 } catch {
                     self.error = "\(attachment.url.lastPathComponent) wasn't shared: \(error.localizedDescription)"
                     drafts[contact, default: Draft()].attachments.append(attachment)
@@ -162,7 +169,7 @@ private struct ConversationView: View {
     @ObservedObject var session: Session
     let contact: Contact
     @Binding var draft: Draft
-    let chooseFile: () -> Void
+    let chooseFile: (MessageEdit?) -> Void
     let attach: ([URL]) -> Void
     let send: () -> Void
 
@@ -170,8 +177,7 @@ private struct ConversationView: View {
 
     private struct Search: Hashable {
         let filter: MessageFilter
-        /// Messages never change what they say, so only a new one needs another search.
-        let messageCount: Int
+        let version: Int
     }
 
     var body: some View {
@@ -179,7 +185,9 @@ private struct ConversationView: View {
         let filter = session.filter.applied
         let shown = filter.isEmpty ? nil : results
         VStack(spacing: 0) {
-            TranscriptView(node: node, contact: contact, results: shown, isFilterBarShown: $session.isFilterBarShown)
+            TranscriptView(
+                node: node, contact: contact, results: shown, isFilterBarShown: $session.isFilterBarShown,
+                edit: $session.edit, chooseFile: chooseFile)
             Line()
             if session.isFilterBarShown {
                 FilterBar(filter: $session.filter, matchCount: shown?.matches.count) {
@@ -188,14 +196,16 @@ private struct ConversationView: View {
                 Line()
             }
             ComposerView(
-                recipient: contact.name, draft: $draft, wantsFocus: !session.isFilterBarShown, chooseFile: chooseFile, attach: attach,
+                recipient: contact.name, draft: $draft,
+                wantsFocus: !session.isFilterBarShown && session.edit?.contact != contact.id,
+                chooseFile: { chooseFile(nil) }, attach: attach,
                 send: {
                     // Show the message that is being sent.
                     if !draft.isEmpty { session.filter = MessageFilter() }
                     send()
                 })
         }
-        .task(id: Search(filter: filter, messageCount: node.messages(with: contact.id).count)) { await search() }
+        .task(id: Search(filter: filter, version: node.version(of: contact.id))) { await search() }
     }
 
     private func search() async {
@@ -204,9 +214,9 @@ private struct ConversationView: View {
             results = nil
             return
         }
-        let messages = node.messages(with: contact.id)
+        let (messages, version) = (node.messages(with: contact.id), node.version(of: contact.id))
         guard let matches = try? await node.search(filter, in: contact.id), !Task.isCancelled else { return }
-        results = SearchResults(filter: filter, messages: messages, matches: matches)
+        results = SearchResults(filter: filter, messages: messages, version: version, matches: matches)
     }
 }
 
@@ -238,6 +248,7 @@ private struct ReadTracker: ViewModifier {
 
     private func select(from contacts: [UUID]) {
         if !contacts.contains(where: { $0 == session.selection }) { session.selection = contacts.first }
+        if let edit = session.edit, !contacts.contains(edit.contact) { session.edit = nil }
     }
 
     private func markRead(_ windowState: ControlActiveState) {

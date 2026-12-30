@@ -31,6 +31,8 @@ ShareThing uses TCP port 9999. To use another, change it in Settings and have ot
 
 Return sends a message, and Shift-Return starts a new line. Share files with the **+** next to the message field, by dropping them on the window, or by pasting them. Folders are sent as zip files.
 
+To change a message you sent, point at it and click **Edit**. You can change the text, and add or remove files. Return or **Done** applies the changes, and Escape or **Cancel** drops them. Both sides then see it marked as "Edited". **Delete** removes the message and its files from both Macs, after asking. If the other person is offline, their copy changes when they're connected again.
+
 To find something in a conversation, click the filter button above the message field. Type at least three characters to show only messages and file names that contain the text, and click kinds of content, such as **No attachments**, **Images** or **URLs**, to show only those. With several kinds selected, messages of any of them are shown. The **x** shows everything again, and so does hiding the filter bar. The filter looks at names, not inside files.
 
 When a message arrives while you're in another app, macOS shows a notification with the sender and the text or file name. Click it to open the conversation. macOS asks whether to allow notifications the first time you have a collaborator: point at the question and choose Options > Allow. You can change this later in System Settings > Notifications > ShareThing.
@@ -91,6 +93,7 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 | `scripts` | Command line builds and releases |
 
 - **Conversations** are one to one. Each Mac keeps a full copy. A message stays with its sender until the other Mac confirms that it is stored, so messages sent while someone is offline arrive later. An interrupted file starts over.
+- **Edits and deletions** wait in the same way until the other Mac confirms them. A deletion is remembered on the sender's Mac by its ID only. They need a version of ShareThing that knows them on both sides; until then they wait. Copies that someone saved elsewhere are not affected.
 - **Order** comes from a counter that travels with each message, so both sides show the same order even if their clocks differ.
 - **Identity:** each Mac has a key pair, and proves it owns the key when it connects. ShareThing remembers a collaborator's key from the first connection and refuses a different computer at the same address. That first connection is trusted without a check. A stranger can only ask to connect; nothing else is received until you accept.
 - **Encryption:** connections use X25519 key agreement and ChaCha20-Poly1305 from Apple's CryptoKit. The handshake in `Wire.swift` is specific to this app and hasn't been independently reviewed.
@@ -98,4 +101,4 @@ To sign without notarizing, for your own Macs, set `SIGN_IDENTITY` to an Apple D
 - **Long conversations:** only the rows near the visible part of a conversation have views. Older messages load as you scroll up, and rows that are far away are unloaded. The filter searches the whole conversation in the background.
 - **Received files** are marked as downloaded, so Gatekeeper checks apps before they open.
 
-The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send messages to itself, checks the pointer, clicks its menu bar icon and a notification, and saves screenshots.
+The GitHub Actions workflow in `.github/workflows/macos.yml` runs the tests on macOS 15 (GitHub has no older runners), builds the app, has it send messages to itself, checks the pointer, edits and deletes a message, clicks its menu bar icon and a notification, and saves screenshots.

@@ -213,6 +213,154 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         #expect(texts(ada, toBen) == texts(ben, toAda))
     }
 
+    private func isSettled(_ node: ShareNode, _ contact: UUID) -> Bool {
+        node.messages(with: contact).allSatisfy { $0.state == .complete }
+    }
+
+    private func write(_ name: String, _ text: String) throws -> URL {
+        let url = try temporaryFolder().appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// Ada sends a text with two files and then another text, and Ben has everything.
+    private func sendWithFiles(_ ada: ShareNode, _ ben: ShareNode, _ toBen: UUID, _ toAda: UUID) async throws -> UUID {
+        let message = UUID()
+        try ada.sendText("look", to: toBen, in: message)
+        try await ada.sendFile(at: try write("a.txt", "a"), to: toBen, in: message)
+        try await ada.sendFile(at: try write("b.txt", "b"), to: toBen, in: message)
+        try ada.sendText("after", to: toBen)
+        try await eventually("delivery") {
+            ben.messages(with: toAda).count == 4 && isSettled(ben, toAda) && isSettled(ada, toBen)
+        }
+        #expect(ada.parts(of: message, with: toBen).count == 3)
+        return message
+    }
+
+    private func fileURL(_ name: String, _ node: ShareNode, _ contact: UUID) throws -> URL {
+        let message = try #require(node.messages(with: contact).first {
+            if case .file(let info) = $0.body { info.name == name } else { false }
+        })
+        return try #require(node.fileURL(of: message, with: contact))
+    }
+
+    @Test func editsAMessageOnBothSides() async throws {
+        let (ada, ben, toBen, toAda) = try await connectedPair()
+        defer { ada.stop(); ben.stop() }
+        let message = try await sendWithFiles(ada, ben, toBen, toAda)
+        let removed = try [fileURL("a.txt", ada, toBen), fileURL("a.txt", ben, toAda)]
+        #expect(removed.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        ben.onReceive = { message, _ in
+            if case .text = message.body { Issue.record("An edit is not a new message") }
+        }
+
+        let files = ada.parts(of: message, with: toBen)
+        try await ada.editMessage(
+            message, with: toBen, text: " look again\n", removing: [files[1].id], adding: [try write("c.txt", "c")])
+        #expect(texts(ada, toBen) == ["look again", "file:b.txt", "file:c.txt", "after"])
+        try await eventually("the edit") { texts(ben, toAda) == texts(ada, toBen) && isSettled(ben, toAda) }
+        #expect(ben.messages(with: toAda).map(\.isEdited) == [true, false, false, false])
+        #expect(ada.messages(with: toBen).map(\.isEdited) == [true, false, false, false])
+        #expect(!removed.contains { FileManager.default.fileExists(atPath: $0.path) })
+        #expect(try String(contentsOf: fileURL("c.txt", ben, toAda), encoding: .utf8) == "c")
+        try await eventually("confirmation") { isSettled(ada, toBen) }
+
+        // Without its text, the first file carries the mark. Text can come back.
+        try await ada.editMessage(message, with: toBen, text: "")
+        try await eventually("no text") { texts(ben, toAda) == ["file:b.txt", "file:c.txt", "after"] }
+        try await eventually("the mark") { ben.messages(with: toAda)[0].isEdited }
+        try await ada.editMessage(message, with: toBen, text: "back")
+        try await eventually("new text") { texts(ben, toAda) == ["back", "file:b.txt", "file:c.txt", "after"] }
+        #expect(texts(ada, toBen) == texts(ben, toAda))
+
+        // Changing nothing leaves no trace, and nothing can't be sent.
+        try await eventually("confirmation") { isSettled(ada, toBen) }
+        let before = ada.messages(with: toBen)
+        try await ada.editMessage(message, with: toBen, text: "back")
+        await #expect(throws: ShareError.self) {
+            try await ada.editMessage(message, with: toBen, text: " ", removing: Set(before.map(\.id)))
+        }
+        #expect(ada.messages(with: toBen) == before)
+        // Ben can't change what Ada wrote.
+        #expect(ben.parts(of: message, with: toAda).isEmpty)
+        ben.deleteMessage(message, with: toAda)
+        #expect(ben.messages(with: toAda).count == 4)
+    }
+
+    @Test func deletesAMessageAndItsFilesOnBothSides() async throws {
+        let (ada, ben, toBen, toAda) = try await connectedPair()
+        defer { ada.stop(); ben.stop() }
+        let message = try await sendWithFiles(ada, ben, toBen, toAda)
+        try ben.sendText("mine", to: toAda)
+        try await eventually("a reply") { ada.messages(with: toBen).count == 5 }
+        let files = try ["a.txt", "b.txt"].flatMap { [try fileURL($0, ada, toBen), try fileURL($0, ben, toAda)] }
+        var deleted: Set<UUID> = []
+        ben.onDelete = { deleted.formUnion($0) }
+        let parts = Set(ada.parts(of: message, with: toBen).map(\.id))
+        ada.deleteMessage(message, with: toBen)
+        #expect(texts(ada, toBen) == ["after", "mine"])
+        try await eventually("deletion") { texts(ben, toAda) == ["after", "mine"] }
+        #expect(!files.contains { FileManager.default.fileExists(atPath: $0.path) })
+        #expect(deleted == parts)
+    }
+
+    @Test func editsManyTimesWhileMessagesAreOnTheirWay() async throws {
+        let (ada, ben, toBen, toAda) = try await connectedPair()
+        defer { ada.stop(); ben.stop() }
+        let large = try temporaryFolder().appendingPathComponent("big.bin")
+        try Data(count: 20_000_000).write(to: large)
+        let (kept, dropped) = (UUID(), UUID())
+        try await ada.sendFile(at: large, to: toBen, in: kept)
+        try await ada.sendFile(at: large, to: toBen, in: dropped)
+        // Both files are still being sent.
+        for number in 1...20 {
+            try await ada.editMessage(kept, with: toBen, text: "version \(number)")
+            if number == 10 { ada.deleteMessage(dropped, with: toBen) }
+        }
+        try await eventually("the last version", timeout: .seconds(60)) {
+            texts(ben, toAda) == ["version 20", "file:big.bin"] && isSettled(ben, toAda) && isSettled(ada, toBen)
+        }
+        #expect(try Data(contentsOf: fileURL("big.bin", ben, toAda)).count == 20_000_000)
+    }
+
+    @Test func editsAndDeletesReachSomeoneWhoWasOffline() async throws {
+        let (folderA, folderB) = (try temporaryFolder(), try temporaryFolder())
+        var ada = try await makeNode("Ada", folder: folderA)
+        var ben = try await makeNode("Ben", folder: folderB)
+        let port = try #require(ben.listeningPort)
+        let toBen = ada.addContact(name: "Ben", address: try address(of: ben)).id
+        try await eventually("a request") { !ben.requests.isEmpty }
+        let toAda = try #require(ben.acceptRequest(ada.peerID)).id
+        let message = try await sendWithFiles(ada, ben, toBen, toAda)
+        try ada.sendText("oops", to: toBen)
+        try await eventually("delivery") { ben.messages(with: toAda).count == 5 && isSettled(ada, toBen) }
+        let files = try ["a.txt", "b.txt"].map { try fileURL($0, ben, toAda) }
+
+        ben.stop()
+        try await eventually("Ben to go offline") { ada.status(of: toBen) == .offline }
+        try await ada.editMessage(
+            message, with: toBen, text: "changed", removing: [ada.parts(of: message, with: toBen)[1].id])
+        ada.deleteMessage(try #require(ada.messages(with: toBen).last).messageID, with: toBen)
+        let edited = ada.messages(with: toBen)[0]
+        #expect(edited.state == .waiting && edited.hasEarlierDelivery == true)
+        // Written and changed before Ben ever saw it.
+        try ada.sendText("draft", to: toBen)
+        try await ada.editMessage(try #require(ada.messages(with: toBen).last).messageID, with: toBen, text: "final")
+        ada.stop()
+
+        // Both apps start again, so everything has to come from disk.
+        ada = try await makeNode("Ada", folder: folderA)
+        ben = try await makeNode("Ben", folder: folderB, port: port)
+        defer { ada.stop(); ben.stop() }
+        try await eventually("the changes") {
+            texts(ben, toAda) == ["changed", "file:b.txt", "after", "final"] && isSettled(ada, toBen)
+        }
+        #expect(texts(ada, toBen) == texts(ben, toAda))
+        #expect(files.map { FileManager.default.fileExists(atPath: $0.path) } == [false, true])
+        let store = try Store(root: folderA)
+        try await eventually("confirmation") { (try? store.loadDeletions(toBen)) == [] }
+    }
+
     @Test func refusesADifferentComputerAtAKnownAddress() async throws {
         let (ada, ben, toBen, _) = try await connectedPair()
         defer { ada.stop() }
@@ -265,6 +413,15 @@ func eventually(_ what: String, timeout: Duration = .seconds(20), _ condition: (
         try ada.sendText("two", to: me)
         try await eventually("another echo") { ada.messages(with: me).count == 6 }
         #expect(ada.contacts.count == 1)
+
+        // Edits and deletions reach the echo too.
+        let sent = try #require(ada.messages(with: me).last { $0.isMine })
+        try await ada.editMessage(sent.messageID, with: me, text: "three", adding: [file])
+        try await eventually("the edited echo") {
+            texts(ada, me).suffix(4) == ["three", "file:big.bin", "three", "file:big.bin"]
+        }
+        ada.deleteMessage(sent.messageID, with: me)
+        try await eventually("the echo to go") { ada.messages(with: me).count == 4 }
     }
 
     @Test func reportsAPortInUse() async throws {

@@ -18,6 +18,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         super.init()
         UNUserNotificationCenter.current().delegate = self
         node.onReceive = { [weak self] in self?.received($0, from: $1) }
+        node.onDelete = { deleted in
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: deleted.map(\.uuidString))
+        }
         // Ask once there is someone to hear from. macOS shows its question only the first time.
         permission = node.$contacts.first { !$0.isEmpty }.sink { _ in
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable _, error in

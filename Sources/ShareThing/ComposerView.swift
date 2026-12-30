@@ -2,6 +2,7 @@ import AppKit
 import ShareThingCore
 import SwiftUI
 
+/// Where a message is written, or changed after it was sent.
 struct ComposerView: View {
     let recipient: String
     @Binding var draft: Draft
@@ -10,6 +11,8 @@ struct ComposerView: View {
     let chooseFile: () -> Void
     let attach: ([URL]) -> Void
     let send: () -> Void
+    /// Only when changing a message.
+    var cancel: (() -> Void)?
 
     @State private var height = MessageField.minimumHeight
 
@@ -31,7 +34,7 @@ struct ComposerView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 SquareButton(symbol: "plus", label: "Share a file", action: chooseFile)
-                MessageField(text: $draft.text, height: $height, wantsFocus: wantsFocus, submit: send, attach: attach)
+                MessageField(text: $draft.text, height: $height, wantsFocus: wantsFocus, submit: send, cancel: cancel, attach: attach)
                     .frame(height: height)
                     .overlay(alignment: .topLeading) {
                         if draft.text.isEmpty {
@@ -44,12 +47,18 @@ struct ComposerView: View {
                         }
                     }
                     .border(.ink, width: Style.line)
-                Button("Send", action: send)
+                Button(cancel == nil ? "Send" : "Done", action: send)
                     .buttonStyle(BlackButtonStyle(filled: true))
                     .disabled(draft.isEmpty)
+                if let cancel {
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(BlackButtonStyle())
+                        // Also when typing goes somewhere else.
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
-        .padding(12)
+        .padding(cancel == nil ? 12 : 0)
     }
 
     private func removeButton(for attachment: Draft.Attachment) -> some View {
@@ -64,11 +73,12 @@ struct ComposerView: View {
                 .clickableOutline()
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Don't share \(attachment.url.lastPathComponent)")
+        .accessibilityLabel("\(cancel == nil ? "Don't share" : "Delete") \(attachment.url.lastPathComponent)")
     }
 }
 
 /// A text field that grows with its text. Return sends; Shift-Return or Option-Return starts a new line.
+/// Escape cancels, if there is something to cancel.
 ///
 /// SwiftUI's own field would swallow files dropped on it, and insert their paths as text.
 struct MessageField: NSViewRepresentable {
@@ -80,6 +90,7 @@ struct MessageField: NSViewRepresentable {
     @Binding var height: CGFloat
     let wantsFocus: Bool
     let submit: () -> Void
+    let cancel: (() -> Void)?
     let attach: ([URL]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -117,8 +128,12 @@ struct MessageField: NSViewRepresentable {
         // Not during a view update.
         if gainsFocus { Task { view.window?.makeFirstResponder(view) } }
         view.attach = attach
+        view.widthChanged = { [weak view, weak coordinator = context.coordinator] in
+            if let view { coordinator?.measure(view) }
+        }
         if view.string != text {
             view.string = text
+            view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             context.coordinator.measure(view)
         }
     }
@@ -134,6 +149,10 @@ struct MessageField: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)), let cancel = field.cancel {
+                cancel()
+                return true
+            }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                 view.insertNewlineIgnoringFieldEditor(nil)
@@ -145,6 +164,8 @@ struct MessageField: NSViewRepresentable {
 
         func measure(_ view: NSTextView) {
             guard let container = view.textContainer, let layout = view.layoutManager else { return }
+            // Before it has a size, every letter would get its own line.
+            guard container.size.width > 0 else { return }
             layout.ensureLayout(for: container)
             let needed = layout.usedRect(for: container).height + 2 * MessageField.inset.height
             let height = min(max(needed.rounded(.up), MessageField.minimumHeight), MessageField.maximumHeight)
@@ -156,6 +177,13 @@ struct MessageField: NSViewRepresentable {
 
 final class MessageTextView: NSTextView {
     var attach: ([URL]) -> Void = { _ in }
+    var widthChanged: () -> Void = {}
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let width = frame.width
+        super.setFrameSize(newSize)
+        if frame.width != width { widthChanged() }
+    }
 
     // Leave dropped files to the window.
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }

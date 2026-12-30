@@ -12,56 +12,145 @@ struct RowModel: Equatable {
     let progress: Double?
     /// Text to highlight.
     let query: String
+    /// Whether this is the first row of what was sent together.
+    let isFirstPart: Bool
+    /// The changes being made to this message.
+    let edit: MessageEdit?
+    /// Only one message can be edited at a time.
+    let canEdit: Bool
 }
 
 struct RowActions {
     let retry: (UUID) -> Void
     let quickLook: (URL) -> Void
+    /// These two take a `ChatMessage.messageID`.
+    let edit: (UUID) -> Void
+    let delete: (UUID) -> Void
+    let finishEdit: () -> Void
+    let cancelEdit: () -> Void
+    let chooseFile: (MessageEdit) -> Void
 }
 
 struct MessageRow: View {
     let model: RowModel
     let actions: RowActions
+    /// The list tells, because rows move under a pointer that stays where it is. SwiftUI's `onHover` also takes
+    /// the text cursor away from text that can be selected.
+    let isHovering: Bool
 
     private var message: ChatMessage { model.message }
+    private var showsToolbar: Bool { isHovering && message.isMine && model.edit == nil }
 
     var body: some View {
+        if model.edit != nil, !model.isFirstPart {
+            // The editor in the first row has everything that was sent together.
+            Color.clear.frame(height: 0)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let author = model.author {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(author).font(.lexendBold())
                     Text(time).font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
+                    if showsToolbar { toolbar }
                 }
                 .padding(.top, 12)
             }
-            switch message.body {
-            case .text(let text):
-                let links = Links.find(in: text)
-                Text(styled(text, links: links))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .overlay {
-                        if !links.isEmpty { LinkCursor(text: text, links: links.map { NSRange($0.range, in: text) }) }
-                    }
-            case .file(let info):
-                FileCard(
-                    info: info, url: model.fileURL, progress: model.progress, query: model.query,
-                    quickLook: actions.quickLook)
-            }
-            if case .failed(let reason) = message.state {
-                HStack(spacing: 8) {
-                    Text(message.isMine ? "Not delivered. \(reason)" : "Not received. \(reason)")
-                    if message.isMine {
-                        Button("Try again") { actions.retry(message.id) }.buttonStyle(TextButtonStyle())
-                    }
-                }
-                .font(.lexend(11))
-            } else if message.isMine, message.state == .waiting, model.progress == nil {
-                Text("Not delivered yet").font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
+            if let edit = model.edit {
+                MessageEditor(edit: edit, actions: actions)
+            } else {
+                content
             }
         }
         .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            // Rows without a heading have no time to put it next to.
+            if showsToolbar, model.author == nil {
+                if case .file = message.body {
+                    ViewThatFits(in: .horizontal) {
+                        timeAndToolbar
+                            .padding(.leading, FileCard.width + 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // In a narrow window, over the corner of the file.
+                        timeAndToolbar
+                    }
+                } else {
+                    timeAndToolbar
+                }
+            }
+        }
+    }
+
+    private var timeAndToolbar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(time).font(.lexend(11)).foregroundStyle(.ink.opacity(0.6))
+            toolbar
+        }
+        .fixedSize()
+        .padding(.vertical, 4)
+        .padding(.leading, 8)
+        .background(.paper)
+    }
+
+    private var toolbar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button("Edit") { actions.edit(message.messageID) }
+                .disabled(!model.canEdit)
+                .opacity(model.canEdit ? 1 : 0.5)
+                .help(model.canEdit ? "" : "Finish the edit you started first")
+                .accessibilityLabel("Edit message")
+            Button("Delete") { actions.delete(message.messageID) }
+                .accessibilityLabel("Delete message")
+        }
+        .buttonStyle(TextButtonStyle())
+        .font(.lexend(11))
+        .foregroundStyle(.ink.opacity(0.6))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch message.body {
+        case .text(let text):
+            let links = Links.find(in: text)
+            Text(styled(text, links: links))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .overlay {
+                    if !links.isEmpty { LinkCursor(text: text, links: links.map { NSRange($0.range, in: text) }) }
+                }
+        case .file(let info):
+            FileCard(
+                info: info, url: model.fileURL, progress: model.progress, query: model.query,
+                quickLook: actions.quickLook)
+        }
+        if isMarkedEdited || deliveryNote != nil {
+            HStack(spacing: 8) {
+                if isMarkedEdited { Text("Edited").foregroundStyle(.ink.opacity(0.6)) }
+                if let deliveryNote { deliveryNote }
+                if message.isMine, case .failed = message.state {
+                    Button("Try again") { actions.retry(message.id) }.buttonStyle(TextButtonStyle())
+                }
+            }
+            .font(.lexend(11))
+        }
+    }
+
+    private var isMarkedEdited: Bool { message.isEdited && model.isFirstPart }
+
+    private var deliveryNote: Text? {
+        switch message.state {
+        case .failed(let reason):
+            return Text(message.isMine ? "Not delivered. \(reason)" : "Not received. \(reason)")
+        case .waiting where message.isMine && model.progress == nil:
+            return Text(message.hasEarlierDelivery == true ? "Edit not delivered yet" : "Not delivered yet")
+                .foregroundColor(.ink.opacity(0.6))
+        case .waiting, .complete:
+            return nil
+        }
     }
 
     private var time: String {
@@ -84,8 +173,26 @@ struct MessageRow: View {
     }
 }
 
+/// A message being edited, in its place in the conversation.
+private struct MessageEditor: View {
+    @ObservedObject var edit: MessageEdit
+    let actions: RowActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ComposerView(
+                recipient: edit.recipient, draft: $edit.draft, chooseFile: { actions.chooseFile(edit) },
+                attach: { edit.attach($0) }, send: actions.finishEdit, cancel: actions.cancelEdit)
+            if let problem = edit.problem { Text(problem).font(.lexend(11)) }
+        }
+        .disabled(edit.isSaving)
+    }
+}
+
 /// A shared file: its preview, name, and size. Clicking it opens Quick Look.
 private struct FileCard: View {
+    static let width: CGFloat = 280
+
     let info: FileInfo
     /// Nil until the file has arrived.
     let url: URL?
@@ -99,7 +206,7 @@ private struct FileCard: View {
                 if let url { quickLook(url) }
             } label: {
                 FilePreviewView(
-                    name: info.name, url: url, maximumSize: CGSize(width: 280, height: 200), isCached: true, query: query,
+                    name: info.name, url: url, maximumSize: CGSize(width: Self.width, height: 200), isCached: true, query: query,
                     isClickable: true)
             }
             .buttonStyle(.plain)
