@@ -56,11 +56,11 @@ import Testing
     }
 
     /// Checks that rows cover the visible part without gaps or overlaps, and that few have a view.
-    private func expectFilled(_ list: MessageListView, _ comment: Comment) {
+    private func expectFilled(_ list: MessageListView, _ comment: Comment, isFull: Bool = true) {
         let (visible, frames) = (list.contentView.bounds, list.rowFrames.values.sorted { $0.minY < $1.minY })
         let height = visible.height
         #expect((frames.first?.minY ?? .infinity) <= max(16, visible.minY), comment)
-        #expect((frames.last?.maxY ?? 0) >= visible.maxY - 16, comment)
+        if isFull { #expect((frames.last?.maxY ?? 0) >= visible.maxY - 16, comment) }
         #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.maxY == $1.minY }, comment)
         #expect((frames.last?.maxY ?? 0) - (frames.first?.minY ?? 0) < 5 * height, comment)
     }
@@ -91,6 +91,42 @@ import Testing
         let time = try clock.measure { node = try ShareNode(dataFolder: folder, port: 0) }
         print("TIMING opening \(count) saved messages: \(time)")
         return (try #require(node), contact)
+    }
+
+    /// Nothing else happens in a saved conversation with someone who is offline, so only the previews
+    /// themselves can make room for themselves.
+    @Test func makesRoomForPreviewsInASavedConversation() async throws {
+        try registerFonts()
+        let files = try await makeFiles()
+        let folder = try temporaryFolder()
+        var contacts: [UUID] = []
+        do {
+            let node = try ShareNode(dataFolder: folder, port: 0)
+            for name in ["Atticus", "Violet"] {
+                let contact = node.addContact(name: name, address: PeerAddress(host: "127.0.0.1", port: 1)).id
+                contacts.append(contact)
+                try node.sendText("hello there", to: contact)
+                try await node.sendFile(at: files.image, to: contact)
+                try node.sendText("hi!", to: contact)
+                try await node.sendFile(at: files.video, to: contact)
+                try await node.sendFile(at: files.code, to: contact)
+            }
+        }
+        let node = try ShareNode(dataFolder: folder, port: 0)
+        let session = Session(node: node)
+        let window = show(ContentView(node: node, session: session))
+        defer { window.close() }
+        for (index, contact) in contacts.enumerated() {
+            session.selection = contact
+            try await Task.sleep(for: .seconds(2))
+            let list = try list(in: window)
+            try capture(window, as: "12-saved-\(index)")
+            for message in node.messages(with: contact) {
+                let height = try #require(list.rowFrames[message.id]).height
+                if case .file(let info) = message.body { #expect(height > 140, "\(info.name)") }
+            }
+            expectFilled(list, "with previews", isFull: false)
+        }
     }
 
     @Test func scrollsAndFiltersALongConversation() async throws {
