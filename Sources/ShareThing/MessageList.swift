@@ -78,6 +78,7 @@ final class MessageListView: NSScrollView {
     private var rowWidth: CGFloat = 0
     private var wasAtEnd = true
     private var isArranging = false
+    private var isArrangingScheduled = false
 
     /// Where the rows are that have a view.
     var rowFrames: [UUID: NSRect] { rows.mapValues(\.frame) }
@@ -146,6 +147,19 @@ final class MessageListView: NSScrollView {
             if id == oldest { break }
         }
         slots = new
+    }
+
+    /// Makes room for rows that changed by themselves, such as when a preview loaded.
+    ///
+    /// They tell us in the middle of a layout pass, when asking for another one can have no effect.
+    private func scheduleArranging() {
+        guard !isArrangingScheduled else { return }
+        isArrangingScheduled = true
+        Task { [weak self] in
+            guard let self else { return }
+            isArrangingScheduled = false
+            if rows.values.contains(where: \.needsMeasuring) { arrange(keeping: currentAnchor()) }
+        }
     }
 
     // MARK: Layout
@@ -278,10 +292,7 @@ final class MessageListView: NSScrollView {
         let row = RowView(rootView: RowContent(
             model: source.row(source.count - 1 - index), actions: actions, width: rowWidth))
         row.filter = source.filter
-        row.contentChanged = { [weak self] in
-            guard let self, !isArranging else { return }
-            document.needsLayout = true
-        }
+        row.contentChanged = { [weak self] in self?.scheduleArranging() }
         row.measureIfNeeded()
         rows[id] = row
         document.addSubview(row)
@@ -345,12 +356,20 @@ final class MessageListView: NSScrollView {
         let model: RowModel
         let actions: RowActions
         let width: CGFloat
+        var heightChanged: (CGFloat) -> Void = { _ in }
 
         var body: some View {
             MessageRow(model: model, actions: actions)
                 .padding(.horizontal, MessageListView.padding)
                 .frame(width: width, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onAppear { heightChanged(geometry.size.height) }
+                            .onChange(of: geometry.size.height) { heightChanged($0) }
+                    }
+                }
                 .font(.lexend())
                 .foregroundStyle(.black)
                 .tint(.black)
@@ -367,18 +386,21 @@ final class MessageListView: NSScrollView {
         required init(rootView: RowContent) {
             super.init(rootView: rootView)
             sizingOptions = .intrinsicContentSize
+            self.rootView.heightChanged = { [weak self] in self?.drawn(height: $0) }
         }
 
         required init?(coder: NSCoder) { fatalError("Not used") }
 
         func show(_ model: RowModel) {
             guard rootView.model != model else { return }
-            rootView = RowContent(model: model, actions: rootView.actions, width: rootView.width)
+            rootView = RowContent(
+                model: model, actions: rootView.actions, width: rootView.width, heightChanged: rootView.heightChanged)
             needsMeasuring = true
         }
 
         func setWidth(_ width: CGFloat) {
-            rootView = RowContent(model: rootView.model, actions: rootView.actions, width: width)
+            rootView = RowContent(
+                model: rootView.model, actions: rootView.actions, width: width, heightChanged: rootView.heightChanged)
             needsMeasuring = true
         }
 
@@ -386,6 +408,13 @@ final class MessageListView: NSScrollView {
             guard needsMeasuring else { return }
             height = intrinsicContentSize.height.rounded(.up)
             needsMeasuring = false
+        }
+
+        /// The content was drawn with a height, which may not be the one that was measured.
+        private func drawn(height: CGFloat) {
+            guard height.rounded(.up) != self.height else { return }
+            needsMeasuring = true
+            contentChanged()
         }
 
         override func invalidateIntrinsicContentSize() {

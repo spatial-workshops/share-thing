@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// A general type of content that a conversation can be filtered by.
 public enum ContentKind: String, CaseIterable, Hashable, Sendable {
-    case image, gif, movie, audio, pdf, document, code, markdown, plaintext, link, archive, binary
+    case noAttachment, image, gif, movie, audio, pdf, document, code, markdown, plaintext, link, archive, binary
 
     /// What a file's name says about its content. A GIF is also an image. Nil if the name says nothing.
     static func kinds(ofFileNamed name: String) -> Set<ContentKind>? {
@@ -51,6 +51,9 @@ public enum ContentKind: String, CaseIterable, Hashable, Sendable {
 
 /// Which messages of a conversation to show: those that contain the text and are of any of the kinds.
 public struct MessageFilter: Hashable, Sendable {
+    /// Shorter text matches too much to be useful, and is ignored.
+    public static let minimumTextLength = 3
+
     public var text = ""
     public var kinds: Set<ContentKind> = []
 
@@ -59,9 +62,15 @@ public struct MessageFilter: Hashable, Sendable {
         self.kinds = kinds
     }
 
-    /// The text to look for, without spaces around it.
-    public var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The text to look for, without spaces around it. Empty if it is too short.
+    public var query: String { trimmedText.count < Self.minimumTextLength ? "" : trimmedText }
+    /// Whether some text was entered, but not enough to look for.
+    public var isTextTooShort: Bool { !trimmedText.isEmpty && query.isEmpty }
     public var isEmpty: Bool { query.isEmpty && kinds.isEmpty }
+    /// The same filter without text that has no effect.
+    public var applied: MessageFilter { MessageFilter(text: query, kinds: kinds) }
 
     /// Every place where `query` occurs in `text`, whatever the case.
     public static func ranges(of query: String, in text: String) -> [Range<String.Index>] {
@@ -87,7 +96,8 @@ public struct MessageFilter: Hashable, Sendable {
         func kinds(of message: ChatMessage) -> Set<ContentKind> {
             switch message.body {
             case .text(let text):
-                return Links.hasWebLink(in: text) ? [.link] : []
+                guard self.kinds.contains(.link), Links.hasWebLink(in: text) else { return [.noAttachment] }
+                return [.noAttachment, .link]
             case .file(let info):
                 let fileExtension = (info.name as NSString).pathExtension
                 let key = fileExtension.isEmpty ? info.name : ".\(fileExtension)"

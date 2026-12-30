@@ -177,7 +177,7 @@ private struct ConversationView: View {
 
     var body: some View {
         // Until a search finishes, the previous results stay.
-        let filter = session.filter
+        let filter = session.filter.applied
         let shown = filter.isEmpty ? nil : results
         VStack(spacing: 0) {
             TranscriptView(node: node, contact: contact, results: shown)
@@ -196,7 +196,7 @@ private struct ConversationView: View {
     }
 
     private func search() async {
-        let filter = session.filter
+        let filter = session.filter.applied
         guard !filter.isEmpty else {
             results = nil
             return

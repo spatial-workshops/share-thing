@@ -209,11 +209,17 @@ import Testing
         try capture(window, as: "9-filter-links")
         _ = try await matches(session.filter)
 
-        session.filter = MessageFilter(text: "R", kinds: [.pdf, .gif])
+        session.filter = MessageFilter(text: "Rep", kinds: [.pdf, .gif])
         try await Task.sleep(for: .seconds(1))
         let files = Set(try await matches(session.filter).map { node.messages(with: contact)[$0].id })
         #expect(!files.isEmpty && list.rowFrames.keys.allSatisfy(files.contains))
         try capture(window, as: "10-filter-files")
+
+        // Two characters are not enough, so they change nothing.
+        session.filter = MessageFilter(text: "Re", kinds: [.pdf, .gif])
+        try await Task.sleep(for: .seconds(1))
+        #expect(list.rowFrames.count > 0 && list.rowFrames.keys.contains { !files.contains($0) })
+        try capture(window, as: "13-filter-too-short")
 
         session.filter = MessageFilter(text: "nothing says this")
         try await eventually("no rows") { list.rowFrames.isEmpty }

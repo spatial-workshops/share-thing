@@ -144,7 +144,19 @@ func temporaryFolder() throws -> URL {
         #expect(try await MessageFilter(text: " budget ").matches(in: messages) { _ in nil } == [0, 1])
         #expect(try await MessageFilter(text: "budget", kinds: [.document]).matches(in: messages) { _ in nil } == [1])
         #expect(try await MessageFilter(kinds: [.document, .image]).matches(in: messages) { _ in nil } == [1, 3])
+        #expect(try await MessageFilter(kinds: [.noAttachment]).matches(in: messages) { _ in nil } == [0, 2])
+        #expect(try await MessageFilter(kinds: [.noAttachment, .image]).matches(in: messages) { _ in nil } == [0, 2, 3])
         #expect(MessageFilter(text: "  ").isEmpty)
+    }
+
+    @Test func ignoresTextUnderThreeCharacters() async throws {
+        let messages = [message(.text("The Budget is done")), file("notes.md")]
+        #expect(MessageFilter(text: " bu ").isEmpty)
+        #expect(MessageFilter(text: " bu ").isTextTooShort)
+        #expect(!MessageFilter(text: "bud").isEmpty)
+        #expect(!MessageFilter(text: "").isTextTooShort)
+        #expect(try await MessageFilter(text: "bu", kinds: [.markdown]).matches(in: messages) { _ in nil } == [1])
+        #expect(MessageFilter(text: "bu", kinds: [.markdown]).applied == MessageFilter(kinds: [.markdown]))
     }
 
     @Test func findsEveryPlaceToHighlight() {

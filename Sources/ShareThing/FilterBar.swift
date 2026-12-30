@@ -17,7 +17,12 @@ struct FilterBar: View {
                     .border(.black, width: Style.line)
                     .accessibilityLabel("Filter messages and file names")
                     .onExitCommand(perform: clear)
-                if let matchCount {
+                if filter.isTextTooShort {
+                    Text("Type \(MessageFilter.minimumTextLength) or more characters")
+                        .font(.lexend(12))
+                        .foregroundStyle(.black.opacity(0.6))
+                        .fixedSize()
+                } else if let matchCount {
                     Text(matchCount == 1 ? "1 match" : "\(matchCount.formatted()) matches")
                         .font(.lexend(12))
                         .monospacedDigit()
@@ -54,7 +59,7 @@ private struct KindButton: View {
             Text(kind.label)
                 .font(.lexend(11))
                 .fixedSize()
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 5)
                 .frame(height: 24)
                 .foregroundStyle(isOn ? .white : .black)
                 .background(isOn ? .black : .white)
@@ -70,6 +75,7 @@ private struct KindButton: View {
 extension ContentKind {
     var label: String {
         switch self {
+        case .noAttachment: "No attachments"
         case .image: "Images"
         case .gif: "GIFs"
         case .movie: "Movies"
@@ -87,6 +93,7 @@ extension ContentKind {
 
     var explanation: String {
         switch self {
+        case .noAttachment: "Messages without a file"
         case .image: "Pictures, including GIFs"
         case .gif: "GIF files"
         case .movie: "Video files"
