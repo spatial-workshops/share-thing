@@ -41,9 +41,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/build.sh --universal
-      - run: scripts/explore.sh "$RUNNER_TEMP/desktop"
-      - name: Send a message to itself and click the menu bar icon in the real app
+      - name: Turn on Notification Center, which is off on GitHub's machines
+        run: |
+          launchctl enable "gui/$(id -u)/com.apple.notificationcenterui.agent"
+          launchctl bootstrap "gui/$(id -u)" /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
+          sleep 3
+      - name: Send messages, hover, and click the menu bar icon and a notification in the real app
         run: scripts/smoke-test.sh "$RUNNER_TEMP/desktop"
+      - run: scripts/explore.sh "$RUNNER_TEMP/desktop"
+        if: always()
       - name: Print pictures (temporary)
         if: always()
         run: |

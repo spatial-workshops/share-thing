@@ -71,7 +71,7 @@ if arguments[1] == "dump" {
 
 guard arguments.count == 4 else { fail("Which text?") }
 var place: CGRect?
-for _ in 0..<40 {
+for _ in 0..<80 {
     _ = visit(app) { element, _ in
         guard texts(element).contains(where: { $0.contains(arguments[3]) }), !frame(element).isEmpty else { return false }
         place = frame(element)

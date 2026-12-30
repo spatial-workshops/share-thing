@@ -19,6 +19,7 @@ final class LinkCursorView: NSView {
     var text = "" { didSet { if text != oldValue { measured = nil } } }
     var links: [NSRange] = [] { didSet { if links != oldValue { measured = nil } } }
     private var measured: (size: NSSize, places: [NSRect])?
+    private var isInside = false
     private var isOverLink = false
 
     override var isFlipped: Bool { true }
@@ -27,39 +28,26 @@ final class LinkCursorView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        if Self.mode == "C" {
-            for place in places() { addTrackingArea(NSTrackingArea(rect: place, options: [.cursorUpdate, .activeInKeyWindow], owner: self)) }
-        }
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     override func mouseEntered(with event: NSEvent) { follow(event) }
     override func mouseMoved(with event: NSEvent) { follow(event) }
-    override func mouseExited(with event: NSEvent) { isOverLink = false }
-
-    static let mode = CommandLine.arguments.firstIndex(of: "--link-mode").map { CommandLine.arguments[$0 + 1] } ?? "A"
-    override func resetCursorRects() {
-        NSLog("LINKTEST resetCursorRects")
-        if Self.mode == "B" { places().forEach { addCursorRect($0, cursor: .pointingHand) } }
-    }
-    override func cursorUpdate(with event: NSEvent) {
-        NSLog("LINKTEST cursorUpdate")
-        if Self.mode == "C" { NSCursor.pointingHand.set() }
-    }
+    override func mouseExited(with event: NSEvent) { (isInside, isOverLink) = (false, false) }
 
     private func follow(_ event: NSEvent) {
-        NSLog("LINKTEST follow \(event.type.rawValue) \(convert(event.locationInWindow, from: nil)) \(bounds) \(places())")
-        guard Self.mode == "A" || Self.mode == "G" else { return }
-        if Self.mode == "G" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSCursor.pointingHand.set() } }
         let point = convert(event.locationInWindow, from: nil)
         let wasOverLink = isOverLink
+        isInside = true
         isOverLink = places().contains { $0.contains(point) }
         guard isOverLink || wasOverLink else { return }
         let cursor = isOverLink ? NSCursor.pointingHand : .iBeam
-        // After the text below has handled the same event and set its own.
-        DispatchQueue.main.async { [weak self] in
-            if self?.isOverLink == (cursor == .pointingHand) { cursor.set() }
+        // The text below sets its own cursor for the same movement, usually before this but sometimes just after.
+        for delay in [0, 0.05] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                if let self, isInside, isOverLink == (cursor == .pointingHand) { cursor.set() }
+            }
         }
     }
 
@@ -91,20 +79,5 @@ final class LinkCursorView: NSView {
         withExtendedLifetime(storage) {}
         measured = (bounds.size, places)
         return places
-    }
-}
-
-struct LinkTest: ViewModifier {
-    @State var over = false
-    func body(content: Content) -> some View {
-        if #available(macOS 15, *) {
-            switch LinkCursorView.mode {
-            case "D": content.overlay { Color.clear.contentShape(Rectangle()).onTapGesture {}.pointerStyle(.link) }
-            case "E": content.overlay { Color.clear.contentShape(Rectangle()).pointerStyle(.link).allowsHitTesting(false) }
-            case "F": content.onContinuousHover { if case .active = $0 { over = true } else { over = false } }.pointerStyle(over ? .link : nil)
-            case "H": content.onContinuousHover { _ in NSCursor.pointingHand.set() }
-            default: content
-            }
-        }
     }
 }

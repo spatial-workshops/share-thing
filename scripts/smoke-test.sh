@@ -1,7 +1,8 @@
 #!/bin/bash
 # Launches dist/ShareThing.app with itself as a collaborator and one unsent message,
-# and checks that the message arrives. Then checks that clicking the menu bar icon brings the
-# window back. Saves pictures of the screen in the given folder.
+# and checks that the message arrives. Then checks the pointer over things that can be clicked, that
+# clicking the menu bar icon brings the window back, and that a message from someone else shows a
+# notification that opens the window. Saves pictures of the screen in the given folder.
 # The terminal needs permission to control the computer (Accessibility).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,18 +10,37 @@ pictures=${1:?usage: scripts/smoke-test.sh FOLDER}
 data=$(mktemp -d)
 contact=11111111-2222-3333-4444-555555555555
 conversation=$data/conversations/$contact.jsonl
+file=$data/files/$contact/99999997-2222-3333-4444-555555555555/notes.txt
+ui=$(mktemp -d)/ui
+swiftc -swift-version 5 scripts/ui.swift -o "$ui"
+
+# Another copy of the app, which plays Ben. They have each other as collaborators.
+ben=$(mktemp -d)
+mkdir -p "$ben/conversations"
+cat > "$ben/state.json" <<JSON
+{"displayName": "Ben", "port": 9997, "blocked": [], "contacts": [
+  {"id": "$contact", "name": "Me", "address": {"host": "localhost", "port": 9998}, "hasUnread": false}]}
+JSON
+cat > "$ben/conversations/$contact.jsonl" <<JSON
+{"id":"88888888-2222-3333-4444-555555555555","order":1,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"Lunch at noon?"}},"state":{"waiting":{}}}
+JSON
 
 mkdir -p "$pictures" "$data/conversations"
 cat > "$data/state.json" <<JSON
 {"displayName": "Me", "port": 9998, "blocked": [], "contacts": [
-  {"id": "$contact", "name": "Myself", "address": {"host": "localhost", "port": 9998}, "hasUnread": false}]}
+  {"id": "$contact", "name": "Myself", "address": {"host": "localhost", "port": 9998}, "hasUnread": false},
+  {"id": "22222222-2222-3333-4444-555555555555", "name": "Ben", "address": {"host": "localhost", "port": 9997}, "hasUnread": false}]}
 JSON
+mkdir -p "$(dirname "$file")"
+echo "some notes" > "$file"
 cat > "$conversation" <<JSON
-{"id":"99999999-2222-3333-4444-555555555555","order":1,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"Hello from the smoke test"}},"state":{"waiting":{}}}
+{"id":"99999997-2222-3333-4444-555555555555","order":1,"sentAt":788000000,"isMine":true,"body":{"file":{"_0":{"name":"notes.txt","size":11}}},"state":{"waiting":{}}}
+{"id":"99999998-2222-3333-4444-555555555555","order":2,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"https://example.com/workshop"}},"state":{"waiting":{}}}
+{"id":"99999999-2222-3333-4444-555555555555","order":3,"sentAt":788000000,"isMine":true,"body":{"text":{"_0":"Hello from the smoke test"}},"state":{"waiting":{}}}
 JSON
 
 open -n dist/ShareThing.app --args --data-folder "$data"
-trap 'pkill -f -- "--data-folder $data" || true' EXIT
+trap 'pkill -f -- "--data-folder $data" || true; pkill -f -- "--data-folder $ben" || true' EXIT
 
 fail() {
   screencapture -x "$pictures/failure.png" || true
@@ -30,7 +50,7 @@ fail() {
 
 arrived=
 for _ in $(seq 30); do
-  if grep -q '"isMine":false' "$conversation"; then arrived=1; break; fi
+  if grep '"isMine":false' "$conversation" | grep -q Hello; then arrived=1; break; fi
   sleep 1
 done
 if [ -z "$arrived" ]; then
@@ -40,6 +60,15 @@ fi
 echo "The message arrived."
 sleep 2
 screencapture -x "$pictures/desktop.png" || true
+
+# macOS asks this once for each app.
+notifications=$(pgrep -f "NotificationCenter.app/Contents/MacOS" | head -1 || true)
+if [ -n "$notifications" ] && "$ui" dump "$notifications" | grep -q "ShareThing.*Notifications"; then
+  "$ui" hover "$notifications" "ShareThing" >/dev/null
+  "$ui" click "$notifications" "Options"
+  "$ui" click "$notifications" "Allow"
+  echo "Allowed notifications."
+fi
 
 # Runs one AppleScript command on the app that this script launched.
 pid=$(pgrep -f -- "--data-folder $data" | head -1)
@@ -61,6 +90,24 @@ expect() {
   fail "$1"
 }
 
+check_pointer() {
+  local shape
+  shape=$("$ui" hover "$pid" "$1")
+  screencapture -x -C "$pictures/pointer-$2-${1//[^a-zA-Z]/}.png" || true
+  if [ "$shape" != "$2" ]; then fail "The pointer over \"$1\" is \"$shape\" instead of \"$2\"."; fi
+  echo "The pointer is right: $1."
+}
+
+# The window has to be in front.
+"$ui" click "$pid" "Message Myself"
+check_pointer "Filter messages" hand
+check_pointer "Hello from" text
+check_pointer "https://example.com/workshop" hand
+check_pointer "Hello from" text
+check_pointer "notes.txt" hand
+check_pointer "Save As" hand
+check_pointer "Send" arrow
+
 # Puts the window away with one command, then clicks the menu bar icon.
 check_icon() {
   local state=$1 command=$2
@@ -78,3 +125,22 @@ check_icon "hidden" 'set visible to false'
 check_icon "minimized" 'set value of attribute "AXMinimized" of window 1 to true'
 check_icon "closed" 'click (first button of window 1 whose subrole is "AXCloseButton")'
 screencapture -x "$pictures/desktop-after-menu-bar.png" || true
+
+if [ -z "$notifications" ]; then
+  echo "Skipped notifications, because Notification Center isn't running."
+  exit
+fi
+app 'click (first button of window 1 whose subrole is "AXCloseButton")' >/dev/null
+open -a Finder
+expect "Finder didn't come to the front." "$in_back"
+open -g -n dist/ShareThing.app --args --data-folder "$ben"
+"$ui" find "$notifications" "Lunch at noon?" >/dev/null || fail "A message in the background didn't show a notification."
+screencapture -x "$pictures/notification.png" || true
+echo "A message in the background showed a notification."
+pkill -f -- "--data-folder $ben"
+sleep 1
+"$ui" click "$notifications" "Lunch at noon?"
+expect "Clicking the notification didn't bring the window back." "$in_front"
+"$ui" find "$pid" "Message Ben" >/dev/null || fail "Clicking the notification didn't open the conversation."
+screencapture -x "$pictures/desktop-after-notification.png" || true
+echo "Clicking the notification opened the conversation."
