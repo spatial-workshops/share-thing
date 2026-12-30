@@ -43,6 +43,7 @@ struct MessageRow: View {
                     .overlay {
                         if !links.isEmpty { LinkCursor(text: text, links: links.map { NSRange($0.range, in: text) }) }
                     }
+                    .modifier(LinkTest())
             case .file(let info):
                 FileCard(
                     info: info, url: model.fileURL, progress: model.progress, query: model.query,

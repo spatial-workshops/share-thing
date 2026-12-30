@@ -27,6 +27,9 @@ final class LinkCursorView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
+        if Self.mode == "C" {
+            for place in places() { addTrackingArea(NSTrackingArea(rect: place, options: [.cursorUpdate, .activeInKeyWindow], owner: self)) }
+        }
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
@@ -35,7 +38,20 @@ final class LinkCursorView: NSView {
     override func mouseMoved(with event: NSEvent) { follow(event) }
     override func mouseExited(with event: NSEvent) { isOverLink = false }
 
+    static let mode = CommandLine.arguments.firstIndex(of: "--link-mode").map { CommandLine.arguments[$0 + 1] } ?? "A"
+    override func resetCursorRects() {
+        NSLog("LINKTEST resetCursorRects")
+        if Self.mode == "B" { places().forEach { addCursorRect($0, cursor: .pointingHand) } }
+    }
+    override func cursorUpdate(with event: NSEvent) {
+        NSLog("LINKTEST cursorUpdate")
+        if Self.mode == "C" { NSCursor.pointingHand.set() }
+    }
+
     private func follow(_ event: NSEvent) {
+        NSLog("LINKTEST follow \(event.type.rawValue) \(convert(event.locationInWindow, from: nil)) \(bounds) \(places())")
+        guard Self.mode == "A" || Self.mode == "G" else { return }
+        if Self.mode == "G" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSCursor.pointingHand.set() } }
         let point = convert(event.locationInWindow, from: nil)
         let wasOverLink = isOverLink
         isOverLink = places().contains { $0.contains(point) }
@@ -75,5 +91,20 @@ final class LinkCursorView: NSView {
         withExtendedLifetime(storage) {}
         measured = (bounds.size, places)
         return places
+    }
+}
+
+struct LinkTest: ViewModifier {
+    @State var over = false
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            switch LinkCursorView.mode {
+            case "D": content.overlay { Color.clear.contentShape(Rectangle()).onTapGesture {}.pointerStyle(.link) }
+            case "E": content.overlay { Color.clear.contentShape(Rectangle()).pointerStyle(.link).allowsHitTesting(false) }
+            case "F": content.onContinuousHover { if case .active = $0 { over = true } else { over = false } }.pointerStyle(over ? .link : nil)
+            case "H": content.onContinuousHover { _ in NSCursor.pointingHand.set() }
+            default: content
+            }
+        }
     }
 }
