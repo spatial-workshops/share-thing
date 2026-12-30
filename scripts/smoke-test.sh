@@ -55,6 +55,8 @@ expect() {
     if [ "$(app "$2")" = true ]; then return; fi
     sleep 0.5
   done
+  echo "frontmost, visible, windows, minimized:" >&2
+  app 'return {frontmost, visible, count of windows, value of attribute "AXMinimized" of windows}' >&2 || true
   fail "$1"
 }
 

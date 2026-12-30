@@ -39,6 +39,7 @@ jobs:
       - name: Send a message to itself and click the menu bar icon in the real app
         run: scripts/smoke-test.sh "$RUNNER_TEMP/desktop"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: desktop
           path: ${{ runner.temp }}/desktop
